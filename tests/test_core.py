@@ -39,6 +39,16 @@ class TestCore(unittest.TestCase):
         self.assertEqual(self.store.attempts(q),[])
         self.assertIsNone(self.store.stats("1")["mastery"])
         self.assertIsNotNone(self.store.get_question(q))
+    def test_average_score_counts_all_attempts(self):
+        q=self.store.add_question("1.1.1","Question","Reference","ChatGPT","test")
+        result=validate_evaluation(RESULT)
+        self.store.add_attempt(q,"first",result,"ChatGPT","test")
+        self.store.add_attempt(q,"second",dict(result,score=86),"ChatGPT","test")
+        stats=self.store.stats("1",34)
+        self.assertEqual(stats["attempts"],2)
+        self.assertEqual(stats["average_score"],80)
+        self.assertEqual(stats["covered"],1)
+        self.assertIsNone(self.store.stats("2")["average_score"])
     def test_json_and_settings(self):
         self.store.save_settings({"writer_provider":"NanoGPT","writer_model":"test","secret":"not saved"})
         self.assertEqual(Store(self.path).settings()["writer_provider"],"NanoGPT")

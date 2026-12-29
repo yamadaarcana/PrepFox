@@ -2,7 +2,9 @@
 import random
 from html import escape
 import streamlit as st
-from learning import RUBRIC, RUBRIC_LABELS, generate, evaluate
+from learning import RUBRIC, RUBRIC_LABELS, evaluate
+from generation import GenerationJob
+from concurrent.futures import CancelledError
 from difficulty import DIFFICULTIES, difficulty_label
 from providers import CODEX_MODELS, NANO_MODELS, PROVIDERS, ProviderError, catalog, key_from
 from store import Store, timestamp
@@ -21,6 +23,19 @@ st.markdown("""<style>
 }
 [data-testid="stVerticalBlockBorderWrapper"] > div {padding: .6rem .75rem;}
 [data-testid="stProgress"] p {font-size: .76rem !important;}
+.prepfox-stats {display:flex; flex-wrap:wrap; align-items:center; gap:.2rem 1.2rem; font-size:.72rem; line-height:1.35; color:#A7B0BF;}
+.prepfox-stats b {color:#E9EDF3; font-size:.77rem; font-weight:600; margin-left:.3rem;}
+.prepfox-stats-pane {border:1px solid #384151; border-radius:.4rem; padding:.35rem .65rem;}
+.prepfox-row-stats {gap:.2rem .65rem; justify-content:flex-end;}
+.prepfox-row-stats span {white-space:nowrap;}
+.st-key-breadcrumbs [data-testid="stPageLink-NavLink"] {background:transparent !important; padding:0; margin:0;}
+.st-key-breadcrumbs [data-testid="stPageLink-NavLink"] p {font-size:.76rem; color:#F39A56; font-weight:500;}
+.st-key-breadcrumbs [data-testid="stMarkdownContainer"] p {font-size:.76rem; color:#A7B0BF;}
+.st-key-bookmark_list [data-testid="stPageLink-NavLink"] {padding:.15rem 0; background:transparent !important;}
+.st-key-bookmark_list [data-testid="stPageLink-NavLink"] span {white-space:normal; display:block;}
+.st-key-bookmark_list [data-testid="stPageLink-NavLink"] p {font-size:.95rem; color:#F39A56;}
+@media (max-width: 640px) {.prepfox-row-stats {justify-content:flex-start;}}
+
 h1 {font-size: 1.55rem !important; padding: .1rem 0 !important;}
 h2 {font-size: 1.18rem !important; padding: .1rem 0 !important;}
 h3 {font-size: 1.05rem !important; padding: .1rem 0 !important;}
@@ -78,84 +93,130 @@ def go(page, scope="", question_id=None):
 def link(page, label, scope="", question_id=None, **kwargs):
     st.page_link(pages[page],label=label,query_params=route_params(scope,question_id),**kwargs)
 
-def heading(title,description):
-    st.header(title)
-    st.caption(description)
-
-def metrics(prefix):
+def stats_html(prefix, pane=False):
     m=store.stats(prefix,len(skill_ids(prefix)))
-    with st.container(border=True):
-        a,b,c=st.columns(3)
-        a.metric("習熟度", f'{m["mastery"]}%' if m["mastery"] is not None else "—")
-        b.metric("問題数",m["questions"])
-        c.metric("解答回数",m["attempts"])
-        st.progress(m["covered"]/m["total"] if m["total"] else 0,text=f'学習済みスキル：{m["covered"]}/{m["total"]}')
+    values=[("問題数",str(m["questions"])),("回答数",str(m["attempts"])),
+            ("平均点",f'{m["average_score"]:g}' if m["average_score"] is not None else "—")]
+    if pane:
+        values.append(("学習済みスキル",f'{m["covered"]}/{m["total"]}'))
+    cls="prepfox-stats-pane" if pane else "prepfox-row-stats"
+    items="".join(f"<span>{label}<b>{escape(value)}</b></span>" for label,value in values)
+    st.markdown(f'<div class="prepfox-stats {cls}">{items}</div>',unsafe_allow_html=True)
+
+def breadcrumb(prefix):
+    if not prefix:
+        return
+    parts=prefix.split(".")
+    with st.container(horizontal=True,gap="small",key="breadcrumbs",vertical_alignment="center"):
+        link("Study","学習")
+        for i,label in enumerate(("分野","タスク","スキル")[:len(parts)],1):
+            ident=".".join(parts[:i])
+            st.markdown("/")
+            crumb=f"{label} {ident}"
+            if i<len(parts):
+                link("Study",crumb,ident)
+            else:
+                st.markdown(crumb)
 
 def create_question(prefix):
     ids=skill_ids(prefix)
     if not ids:
         st.warning("この範囲にスキルがありません。"); return
-    # Prefer skills with the fewest existing questions, choosing randomly among ties.
     existing=store.questions(prefix)
     counts={i:0 for i in ids}
     for q in existing:
         if q["skill"] in counts: counts[q["skill"]]+=1
     skill=SKILLS[random.choice([i for i,n in counts.items() if n==min(counts.values())])]
-    provider,model=prefs["writer_provider"],prefs["writer_model"]
-    try:
-        with st.spinner(f"{model} で問題を生成中（{difficulty_label(prefs['difficulty'])}）…"):
-            question,reference=generate(skill,provider,model,key_from(s.nano_key),
-                                       [q["body"] for q in store.questions(skill["id"])], difficulty=prefs["difficulty"])
-            ident=store.add_question(skill["id"],question,reference,provider,model,prefs["difficulty"])
-    except (ProviderError,OSError,ValueError) as exc:
-        st.error(str(exc) if isinstance(exc,ProviderError) else "処理に失敗しました。保存領域と設定を確認してください。"); return
-    go("Questions",prefix,ident)
+    payload={"skill":skill,"provider":prefs["writer_provider"],"model":prefs["writer_model"],
+             "key":key_from(s.nano_key),"previous":[q["body"] for q in store.questions(skill["id"])][:10],
+             "difficulty":prefs["difficulty"]}
+    s.pop("generation_notice",None)
+    s.generation_job=GenerationJob(payload,prefix)
+    st.rerun()
 
 def question_actions(prefix):
-    a,b=st.columns(2)
-    if a.button(f"問題を生成（{difficulty_label(prefs['difficulty'])}）",key=f"gen-{prefix}",type="primary",use_container_width=True):
+    if st.button(f"問題を生成（{difficulty_label(prefs['difficulty'])}）",key=f"gen-{prefix}",
+                 type="primary",disabled="generation_job" in s):
         create_question(prefix)
-    saved=store.questions(prefix)
-    if b.button("保存済み問題を練習",key=f"practice-{prefix}",disabled=not saved,use_container_width=True):
-        go("Questions",prefix,random.choice(saved)["id"])
 
-def hierarchy_row(item, target):
-    stat=store.stats(item["id"],len(skill_ids(item["id"])))
+@st.fragment(run_every=.5)
+def generation_status():
+    job=s.get("generation_job")
+    if not job:
+        return
     with st.container(border=True):
-        left,score=st.columns([8,1.5],vertical_alignment="center")
+        a,b=st.columns([5,1.4],vertical_alignment="center")
+        a.caption(f"{job.model} で問題を生成中…")
+        if b.button("生成を停止",key="cancel-generation",use_container_width=True):
+            job.cancel()
+            s.pop("generation_job",None)
+            s.generation_notice=("info","問題生成を停止しました。新しい問題は保存されていません。")
+            st.rerun()
+    if not job.done:
+        return
+    # The worker cannot write the store. Check cancellation before committing.
+    s.pop("generation_job",None)
+    try:
+        body,reference=job.result()
+        ident=store.add_question(job.skill_id,body,reference,job.provider,job.model,job.difficulty)
+    except CancelledError:
+        s.generation_notice=("info","問題生成を停止しました。新しい問題は保存されていません。")
+    except (ProviderError,OSError,ValueError) as exc:
+        s.generation_notice=("error",str(exc) if isinstance(exc,ProviderError) else "問題の生成または保存に失敗しました。")
+    else:
+        if page==pages["Study"] and scope==job.scope:
+            go("Answer",job.skill_id,ident)
+        s.generation_notice=("success","問題を生成しました。",job.skill_id,ident)
+    st.rerun()
+
+def hierarchy_row(item):
+    with st.container(border=True):
+        left,right=st.columns([6,3],vertical_alignment="center")
         with left:
             label=f'{item["id"]} · {item["title"]}'
-            if target=="skills":
-                link("Questions",label,item["id"],width="stretch")
-            else:
-                link("Study",label,item["id"],width="stretch")
+            link("Study",label,item["id"],width="stretch")
             st.caption(item["description"] + (f'（出題比率 {item["weight"]}%）' if "weight" in item else ""))
-        score.caption("習熟度")
-        score.markdown(f'**{stat["mastery"]}%**' if stat["mastery"] is not None else "—")
+        with right:
+            stats_html(item["id"])
 
 def study():
-    prefix=".".join(scope.split(".")[:2])
+    prefix=scope
+    breadcrumb(prefix)
     if not prefix:
-        metrics(""); question_actions("")
+        stats_html("",True); question_actions("")
         with st.container(key="hierarchy"):
-            for d in DOMAINS: hierarchy_row(d,"domain")
+            for d in DOMAINS: hierarchy_row(d)
+    elif prefix in SKILLS:
+        skill=SKILLS[prefix]
+        st.header(f'スキル {prefix}: {skill["title"]}')
+        stats_html(prefix,True); question_actions(prefix)
+        if store.questions(prefix):
+            link("Questions","履歴",prefix)
     elif "." not in prefix:
         domain=next(d for d in DOMAINS if d["id"]==prefix)
-        link("Study","← SAP-C03")
-        heading(f'分野 {domain["id"]}: {domain["title"]}',domain["description"])
-        metrics(prefix); question_actions(prefix)
+        st.header(f'分野 {domain["id"]}: {domain["title"]}')
+        stats_html(prefix,True); question_actions(prefix)
         st.subheader("タスク")
         with st.container(key="hierarchy"):
-            for task in domain["tasks"]: hierarchy_row(task,"task")
+            for task in domain["tasks"]: hierarchy_row(task)
     else:
         domain=next(d for d in DOMAINS if d["id"]==prefix.split(".")[0])
         task=next(t for t in domain["tasks"] if t["id"]==prefix)
-        link("Study",f'← 分野 {domain["id"]}',domain["id"])
-        heading(f'タスク {task["id"]}: {task["title"]}',task["description"])
-        metrics(prefix); question_actions(prefix)
+        st.header(f'タスク {task["id"]}: {task["title"]}')
+        stats_html(prefix,True); question_actions(prefix)
         st.subheader("スキル")
         with st.container(key="hierarchy"):
-            for skill in task["skills"]: hierarchy_row(skill,"skills")
+            for skill in task["skills"]: hierarchy_row(skill)
+
+def question_title(q):
+    # Derive a short, recognizable title from the original question without
+    # revealing the solution or rewriting saved learning data.
+    body=" ".join(q["body"].split())
+    short=body if len(body)<=60 else body[:60]+"…"
+    return f'{q["skill"]} · {short}'
+
+def question_label(q):
+    return f'{timestamp(q["created"])} · {question_title(q)} · #{q["id"][-8:]}'
 
 def render_attempt(attempt, number, older=False):
     with st.container(border=True):
@@ -179,29 +240,42 @@ def render_attempt(attempt, number, older=False):
                 rubric_details()
 
 def questions_page():
+    st.header("履歴")
     prefix=scope
-    st.caption("SAP-C03" + (f" / {prefix}" if prefix else " / 全スキル"))
-    if prefix in SKILLS:
-        st.subheader(f'スキル {prefix}: {SKILLS[prefix]["title"]}')
-        st.caption(SKILLS[prefix]["description"])
-    question_actions(prefix)
+    if prefix:
+        breadcrumb(prefix)
     available=store.questions(prefix)
     if not available:
-        st.info("この範囲に保存済みの問題はありません。問題を生成してください。")
+        st.info("この範囲に保存済みの問題はありません。")
+        link("Study","学習",prefix)
         return
     ids=[q["id"] for q in available]
     lookup={q["id"]:q for q in available}
     current=question_id if question_id in ids else ids[0]
     selected=st.selectbox("問題一覧",ids,index=ids.index(current),
-                          format_func=lambda i: f'{lookup[i]["skill"]} · {lookup[i]["body"][:80]}',key=f"select-{prefix}-{current}")
+                          format_func=lambda i:question_label(lookup[i]),
+                          key=f"select-{prefix}-{current}",filter_mode=None)
     if selected!=current:
-        st.query_params["q"]=selected; st.rerun()
-    q=store.get_question(selected)
-    if q is None: st.warning("問題が見つかりません。"); return
+        st.query_params["q"]=selected
+        st.rerun()
+    render_question(lookup[selected])
+
+def answer_page():
+    q=store.get_question(question_id)
+    if q is None:
+        st.warning("問題が見つかりません。")
+        link("Questions","履歴")
+        return
+    st.header("回答")
+    breadcrumb(q["skill"])
+    render_question(q)
+
+def render_question(q):
     skill=SKILLS[q["skill"]]
     with st.container(border=True):
         a,b=st.columns([5,2])
-        a.subheader(f'問題 #{q["id"][-8:]}')
+        a.subheader(question_title(q))
+        a.caption(f'{timestamp(q["created"])} JST · #{q["id"][-8:]}')
         a.caption(f'スキル {skill["id"]} · {skill["title"]} · 難易度：{difficulty_label(q.get("difficulty"))}')
         if b.button("★ 保存済み" if q["bookmarked"] else "☆ ブックマーク",key=f'bookmark-{q["id"]}',use_container_width=True):
             store.bookmark(q["id"],not q["bookmarked"]); st.rerun()
@@ -239,20 +313,11 @@ def questions_page():
 def bookmarks_page():
     st.header("ブックマーク")
     questions=store.questions(bookmarked=True)
-    st.caption(f"{len(questions)} 件のブックマーク")
-    if not questions: st.info("ブックマークした問題をここから復習できます。")
-    for q in questions:
-        with st.container(border=True):
-            a,b=st.columns([5,2])
-            with a:
-                link("Questions",f'問題 #{q["id"][-8:]}',q["skill"],q["id"])
-            a.caption(f'SAP-C03 / スキル {q["skill"]} · {SKILLS[q["skill"]]["title"]} · {difficulty_label(q.get("difficulty"))}')
-            if b.button("★ 解除",key=f'remove-{q["id"]}'):
-                store.bookmark(q["id"],False); st.rerun()
-            st.write(q["body"])
-            attempts=store.attempts(q["id"])
-            if attempts: st.caption(f'最新得点：{attempts[0]["score"]}/100 · {timestamp(attempts[0]["created"])} JST')
-            else: st.caption("解答履歴なし")
+    if not questions:
+        st.info("ブックマークした問題をここから復習できます。")
+    with st.container(key="bookmark_list"):
+        for q in questions:
+            link("Answer",question_title(q),q["skill"],q["id"],width="stretch")
 
 def settings_page():
     st.header("設定")
@@ -293,7 +358,8 @@ def settings_page():
 
 pages={
     "Study":st.Page(study,title="学習",default=True),
-    "Questions":st.Page(questions_page,title="問題",url_path="questions"),
+    "Questions":st.Page(questions_page,title="履歴",url_path="questions"),
+    "Answer":st.Page(answer_page,title="回答",url_path="answer"),
     "Bookmarks":st.Page(bookmarks_page,title="ブックマーク",url_path="bookmarks"),
     "Settings":st.Page(settings_page,title="設定",url_path="settings"),
 }
@@ -304,8 +370,15 @@ with st.container(key="top_nav"):
             link("Study","🦊 PrepFox")
         st.markdown(f'<div class="prepfox-exam">{escape(EXAM_TITLE)}</div>',unsafe_allow_html=True)
     with st.container(horizontal=True,gap="medium",vertical_alignment="center"):
-        for name,label in (("Study","学習"),("Questions","問題"),("Bookmarks",f"ブックマーク ({bookmark_count})"),("Settings","設定")):
-            link(name,f"**{label}**" if page==pages[name] else label)
+        for name,label in (("Study","学習"),("Questions","履歴"),("Bookmarks",f"ブックマーク ({bookmark_count})"),("Settings","設定")):
+            link(name,f"**{label}**" if page==pages[name] or (name=="Questions" and page==pages["Answer"]) else label)
+if "generation_job" in s:
+    generation_status()
+if "generation_notice" in s:
+    notice=s.pop("generation_notice")
+    getattr(st,notice[0])(notice[1])
+    if len(notice)>2:
+        link("Answer","回答",notice[2],notice[3])
 page.run()
 guide=EXAM_URL
 if scope:
@@ -315,4 +388,4 @@ if scope:
         guide=domain["url"] if "." not in scope else next(t for t in domain["tasks"] if t["id"]==scope)["url"]
 st.divider()
 st.markdown(f"[AWS 公式試験ガイド]({guide})")
-st.caption("PrepFox v0.3.0 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")
+st.caption("PrepFox v0.4.0 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")

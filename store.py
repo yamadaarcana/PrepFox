@@ -87,7 +87,7 @@ class Store:
 
     def questions(self, prefix="", bookmarked=False):
         with self.transaction(False) as d:
-            return sorted([q for q in d["questions"] if in_scope(q["skill"],prefix) and (not bookmarked or q["bookmarked"])],key=lambda q:(q["created"],q["id"]),reverse=True)
+            return sorted([q for q in d["questions"] if in_scope(q["skill"],prefix) and (not bookmarked or q["bookmarked"])],key=lambda q:(datetime.fromisoformat(q["created"]),q["id"]),reverse=True)
 
     def get_question(self, ident):
         with self.transaction(False) as d: return next((q for q in d["questions"] if q["id"]==ident),None)
@@ -129,7 +129,7 @@ class Store:
             by_skill={}
             for ident,a in latest.items(): by_skill.setdefault(by_id[ident]["skill"],[]).append(a["score"])
             averages=[sum(v)/len(v) for v in by_skill.values()]
-            return dict(questions=len(questions), attempts=len(attempts), mastery=round(sum(averages)/len(averages)) if averages else None,covered=len(averages),total=total_skills)
+            return dict(questions=len(questions), attempts=len(attempts), average_score=round(sum(a["score"] for a in attempts)/len(attempts),1) if attempts else None, mastery=round(sum(averages)/len(averages)) if averages else None,covered=len(averages),total=total_skills)
 
     def settings(self):
         with self.transaction(False) as d:

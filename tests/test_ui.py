@@ -7,68 +7,116 @@ from urllib.parse import parse_qs
 from streamlit.testing.v1 import AppTest
 from store import Store
 
+
+class FakeJob:
+    def __init__(self,payload,scope):
+        self.scope=scope
+        self.skill_id=payload["skill"]["id"]
+        self.provider=payload["provider"]
+        self.model=payload["model"]
+        self.difficulty=payload["difficulty"]
+        self.done=False
+        self.cancelled=False
+    def cancel(self):
+        self.cancelled=True
+    def result(self):
+        return "日本語の問題","模範解答"
+
+
 class TestUI(unittest.TestCase):
     @staticmethod
-    def follow(app, label):
-        # AppTest exposes page-link protos but not click() for these anchors.
-        # Simulate the same page hash and query string sent by the frontend.
-        proto=next(item.proto for item in app.get("page_link") if item.proto.label.strip("*").startswith(label))
+    def follow(app,label,scope=None):
+        proto=next(item.proto for item in app.get("page_link")
+                   if item.proto.label.strip("*").startswith(label)
+                   and (scope is None or parse_qs(item.proto.query_string).get("scope")==[scope]))
         app._page_hash=proto.page_script_hash
         app.query_params=parse_qs(proto.query_string)
         app.run()
-        assert not app.exception
+        assert not app.exception,app.exception
 
     def test_navigation_bookmark_answer_and_settings(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
             app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
             self.assertFalse(app.exception)
             self.assertEqual(len(app.get("page_link")),10)
-            self.assertFalse(any(b.label.startswith("開く") for b in app.button))
+            self.assertFalse(any("保存済み問題を練習" in b.label for b in app.button))
+            self.assertTrue(any('問題数' in m.value and '回答数' in m.value and '平均点' in m.value and '学習済みスキル' in m.value for m in app.markdown))
             self.follow(app,"1 ·")
-            self.assertFalse(app.exception)
+            self.assertTrue(any("分野 1:" in h.value for h in app.header))
+            self.assertFalse(any(x.proto.label.startswith("←") for x in app.get("page_link")))
             self.follow(app,"1.1 ·")
-            self.assertFalse(app.exception)
+            self.assertTrue(any(x.proto.label=="分野 1" for x in app.get("page_link")))
             self.follow(app,"1.1.1 ·")
-            self.assertFalse(app.exception)
+            self.assertEqual(app.button(key="gen-1.1.1").disabled,False)
+            self.follow(app,"履歴","1.1.1")
+            self.assertFalse(any(b.key and b.key.startswith(("gen-","practice-")) for b in app.button))
+            proto=app.selectbox[0].proto
+            self.assertEqual(proto.DESCRIPTOR.fields_by_name["filter_mode"].enum_type.values_by_number[proto.filter_mode].name,"FILTER_MODE_NONE")
             app.button(key="bookmark-sample-0012").click().run()
             self.assertFalse(app.exception)
             self.follow(app,"ブックマーク")
-            self.assertFalse(app.exception)
-            self.follow(app,"問題 #")
-            self.assertFalse(app.exception)
+            self.assertFalse(app.button)
+            bookmarked=[x.proto for x in app.get("page_link") if x.proto.page=="answer"]
+            self.assertEqual(len(bookmarked),1)
+            self.assertEqual(parse_qs(bookmarked[0].query_string)["q"],["sample-0012"])
+            self.follow(app,"1.1.1 ·")
+            self.assertTrue(any(h.value=="回答" for h in app.header))
             app.text_area[0].set_value("Use a FIFO queue with customer message groups.")
             result={"score":74,"scores":{"technical_accuracy":30,"completeness":20,"reasoning":15,"terminology":9},"feedback":"Consider idempotency.","example_answer":"Use SQS FIFO and persistent deduplication."}
             with patch("learning.evaluate",return_value=result):
                 app.button[[b.label for b in app.button].index("AI による採点")].click().run()
             self.assertFalse(app.exception)
             self.assertTrue(any("74/100" in m.value for m in app.metric))
+            app.button(key="bookmark-sample-0012").click().run()
             self.follow(app,"ブックマーク")
-            self.assertFalse(app.exception)
-            app.button(key="remove-sample-0012").click().run()
-            self.assertFalse(app.exception)
+            self.assertFalse(any(x.proto.page=="answer" for x in app.get("page_link")))
             self.follow(app,"設定")
-            self.assertFalse(app.exception)
             app.text_input(key="nano_input").set_value("test-session-only").run()
             app.radio(key="difficulty").set_value("hard").run()
             app.selectbox(key="writer-provider").set_value("NanoGPT").run()
-            self.assertFalse(app.exception)
             app.button[[b.label for b in app.button].index("設定を保存")].click().run()
-            self.assertFalse(app.exception)
             self.assertEqual(Store().settings()["difficulty"],"hard")
-            self.follow(app,"問題")
+            self.follow(app,"履歴")
             self.assertEqual(app.session_state["nano_key"],"test-session-only")
-            self.assertFalse(app.exception)
-            gen=next(b for b in app.button if b.key and b.key.startswith("gen-"))
-            self.assertIn("上級",gen.label)
-            with patch("learning.generate",return_value=("日本語の問題","模範解答")) as generate:
-                gen.click().run()
-                self.assertFalse(app.exception)
-                self.assertEqual(generate.call_args.kwargs["difficulty"],"hard")
-            self.assertTrue(any(q["body"]=="日本語の問題" and q["difficulty"]=="hard" for q in Store().questions()))
-            self.assertTrue(any("日本語の問題" in m.value for m in app.markdown))
+            self.assertFalse(any(b.key and b.key.startswith(("gen-","practice-")) for b in app.button))
             self.follow(app,"🦊 PrepFox")
             self.assertEqual(app.query_params,{})
-            self.assertTrue(any(x.proto.label.startswith("1 ·") for x in app.get("page_link")))
+            self.assertIn("上級",app.button(key="gen-").label)
+
+    def test_generation_cancel_and_complete(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}), patch("generation.GenerationJob",FakeJob):
+            app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
+            before=len(Store().questions())
+            app.button(key="gen-").click().run()
+            self.assertFalse(app.exception)
+            self.assertTrue(app.button(key="gen-").disabled)
+            job=app.session_state["generation_job"]
+            app.button(key="cancel-generation").click().run()
+            self.assertFalse(app.exception)
+            self.assertTrue(job.cancelled)
+            self.assertEqual(len(Store().questions()),before)
+            self.assertFalse(app.button(key="gen-").disabled)
+            app.button(key="gen-").click().run()
+            app.session_state["generation_job"].done=True
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertEqual(len(Store().questions()),before+1)
+            self.assertTrue(any("日本語の問題" in m.value for m in app.markdown))
+            self.assertTrue(any(h.value=="回答" for h in app.header))
+
+    def test_history_order_and_selection(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
+            store=Store()
+            with store.transaction() as data:
+                data["questions"][0]["created"]="2026-12-27T01:10:00+00:00"
+                data["questions"][1]["created"]="2026-12-28T01:10:00+00:00"
+            app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
+            self.follow(app,"履歴")
+            self.assertTrue(app.selectbox[0].options[0].startswith("2026/12/28 10:10"))
+            self.assertTrue(app.selectbox[0].options[1].startswith("2026/12/27 10:10"))
+            app.selectbox[0].select("sample-0012").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.query_params["q"],"sample-0012")
 
 
 if __name__=="__main__": unittest.main()

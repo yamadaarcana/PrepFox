@@ -111,7 +111,11 @@ def background_status():
             level,message=s.batch_status
             getattr(st,level)(message)
         return
-    if job.worker.is_alive():
+    running=job.worker.is_alive()
+    # Only refresh list views. A Study form can contain an unsubmitted draft.
+    if page in (pages["Questions"],pages["Logs"]) and job.saved and s.get("last_list_save")!=job.saved[-1][1]:
+        st.rerun()
+    if running:
         with st.container(horizontal=True,vertical_alignment="center"):
             st.caption(f"{job.model} で問題を生成中…  {len(job.saved)+len(job.errors)}/{job.total}")
             if st.button("生成を停止",key="cancel-generation",icon=":material/stop_circle:"):
@@ -419,15 +423,23 @@ def logs_page():
     if not entries:
         st.info("該当するログはありません。")
         return
+    questions={q["id"]:q for q in store.questions()}
     rows=[]
     for record in entries:
+        question=questions.get(record.get("question_id"))
+        if question:
+            record.update(skill_id=question["skill"],question_number=question["number"])
+        skill_id=record.get("skill_id")
+        skill_label=f'{skill_id} · {SKILLS[skill_id]["title"]}' if skill_id in SKILLS else skill_id or "—"
+        number=record.get("question_number")
         try:
             created=timestamp(record["created"])
         except (ValueError,TypeError):
             created="—"
-        rows.append({"日時 (JST)":created,"処理":record.get("operation",""),
+        rows.append({"日時 (JST)":created,"スキル":skill_label,"問題#":f"#{number}" if number else "—",
+                     "処理":record.get("operation",""),
                      "ステータス":record.get("status",""),"プロバイダー":record.get("provider",""),
-                     "モデル":record.get("model",""),"スキル":record.get("skill_id",""),
+                     "モデル":record.get("model",""),
                      "問題 ID":record.get("question_id",""),"試行":record.get("attempt"),
                      "処理時間 (ms)":record.get("duration_ms"),"エラーコード":record.get("code",""),
                      "詳細":", ".join(f"{field}={record[field]}" for field in
@@ -498,6 +510,10 @@ with st.container(key="top_nav"):
                 link(name,label,icon=f":material/{icon}:")
 # Clear the completed batch message on the next user-initiated page render.
 s.pop("batch_status",None)
+# Snapshot before rendering so a save during the render triggers the next refresh.
+if page in (pages["Questions"],pages["Logs"]):
+    batch=s.get("generation_job")
+    s.last_list_save=batch.saved[-1][1] if batch and batch.saved else None
 if "generation_job" in s or grades:
     background_status()
 if "generation_notice" in s:

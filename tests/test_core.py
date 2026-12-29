@@ -53,6 +53,8 @@ class TestCore(unittest.TestCase):
         for q in (q1,q2,q1,q1):
             self.store.add_attempt(q,"Answer",result,"ChatGPT","test")
         with self.store.transaction() as data:
+            for item in data["questions"]:
+                item["created"]="2026-12-01T00:00:00+00:00"
             for attempt,created in zip(data["attempts"],["2026-12-31T14:59:00+00:00",
                         "2027-01-02T15:01:00+00:00","2026-12-31T15:00:00+00:00","2026-12-31T15:01:00+00:00"]):
                 attempt["created"]=created

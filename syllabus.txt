@@ -1,142 +1,142 @@
-# SAP-C03 study summaries; source links are built in syllabus.py.
-D|1|Cloud Architecture Design and Implementation|25|Create cloud-native systems and integrate AI, hybrid connections, networks, databases and storage.
-T|1.1|Cloud-native architecture|Use managed services and application patterns that support scalable, distributed systems.
-Event-driven messaging|Choose appropriate delivery, ordering and deduplication patterns with EventBridge, SNS, SQS or Kinesis.
-Stateless applications|Move application state to external stores such as DynamoDB, S3 or ElastiCache.
-Serverless data pipelines|Process and analyze streams or files with Kinesis, Glue, Athena and Lambda.
-Durable workflows|Coordinate long-running steps with Step Functions or durable Lambda execution.
-Event routing|Forward events between AWS accounts and Regions with event buses.
-Container orchestration|Choose ECS, EKS or Fargate for microservice workloads.
-Service mesh|Provide service connectivity and visibility using VPC Lattice or ECS Service Connect.
-Container images|Scan images and manage retention using ECR.
-Workload scaling|Match Lambda concurrency, Kubernetes scaling and ECS scaling to demand.
-Ingress|Select load balancers, API Gateway and Kubernetes ingress controls for traffic patterns.
-Edge computing|Meet latency needs with CloudFront Functions or Lambda@Edge.
-Real-time applications|Support live updates with WebSockets and pub/sub.
-Tenant isolation|Compare pooled and dedicated resources, tenant identities, row isolation and keys.
-T|1.2|AI and ML integration|Select managed AI building blocks and incorporate them into application architectures.
-Generative AI integrations|Integrate Bedrock into applications across AWS accounts.
-AI agents|Connect agents to tools and knowledge sources with AgentCore and Bedrock.
-ML inference|Plan inference hosting such as SageMaker AI endpoints.
-RAG systems|Choose ingestion, vector retrieval and knowledge-base patterns.
-T|1.3|Hybrid cloud integration|Connect and modernize workloads that span AWS and on-premises infrastructure.
-Hybrid connectivity|Combine Direct Connect, VPN and Transit Gateway for resilient links.
-Data synchronization|Choose DataSync, Storage Gateway or Transfer Family for hybrid transfers.
-Legacy integration|Transform and exchange data via API Gateway, Lambda or Amazon MQ.
-Hybrid DNS|Plan private zones, Resolver endpoints and conditional forwarding.
-Hybrid compute|Evaluate Outposts, Local Zones and on-premises ECS or EKS options.
-T|1.4|Network architecture|Plan secure, connected networks across accounts, Regions and external environments.
-Multi-VPC connectivity|Choose private links, peering and other hybrid connectivity approaches.
-VPC layout|Plan subnets, IP addressing with IPAM and segmentation.
-Network security|Inspect traffic and control network or application access with firewalls, WAF and security groups.
-IPv6 migration|Plan IPv6 adoption and coexistence with IPv4.
-Global routing|Select Route 53 policies or Global Accelerator for multi-Region traffic.
-T|1.5|Data, storage and database architecture|Choose data services and access strategies appropriate to reliability, volume and performance needs.
-Data lakes and lakehouses|Use S3, Lake Formation, Redshift Spectrum or Iceberg for shared analytical storage.
-Analytics pipelines|Choose batch or streaming processing with EMR, Redshift, MSK or AppFlow.
-Database selection|Match RDS, Aurora, DynamoDB or Redshift to access and consistency requirements.
-Database scaling|Use replication, global tables or Multi-AZ options to improve availability.
-Storage selection|Choose object, block or file storage according to workload needs.
-Caching|Improve response times using ElastiCache or DAX.
-Data catalog and sharing|Use Glue Data Catalog, Lake Formation or Clean Rooms for controlled sharing.
-D|2|Security, Compliance, and Governance|25|Protect identity, encryption, multi-account infrastructure, regulatory compliance and AI workloads.
-T|2.1|Identity security|Control human and workload identities using trusted federation and least privilege.
-Federation|Connect external identity systems through IAM Identity Center, SAML, OIDC or SCIM.
-Application access|Choose Cognito, OAuth and EKS Pod Identity to authenticate or authorize applications.
-Least privilege|Design temporary role credentials, cross-account permissions, boundaries and ABAC.
-Data perimeter|Use Access Analyzer, endpoint restrictions and Verified Access to limit external access.
-Hybrid workload identity|Provide non-AWS workloads with temporary AWS credentials using Roles Anywhere.
-T|2.2|Encryption and key management|Protect data and manage cryptographic controls.
-Data at rest|Plan customer-managed KMS keys and rotation.
-Protected transport|Manage TLS and certificates using ACM or Private CA.
-Hardware security|Evaluate CloudHSM for dedicated regulated cryptography.
-Post-quantum cryptography|Consider KMS-supported ML-DSA and ML-KEM for future-resistant strategies.
-T|2.3|Multi-account governance|Set up and enforce consistent controls across organizations.
-Organizational structure|Use OUs, Organizations and Control Tower to establish guardrails and provision accounts.
-Central visibility|Aggregate CloudTrail, Config and security logs, including AI invocation records.
-Shared resources|Provide controlled account-to-account sharing via RAM or Transit Gateway.
-Policy enforcement|Apply service and resource control policies across accounts.
-Compliance monitoring|Automate compliance checks with Config and Security Hub CSPM.
-Vulnerability management|Use Inspector and Systems Manager for scanning and patching.
-T|2.4|Regulatory compliance|Design systems that satisfy evidence, data protection and jurisdictional obligations.
-Data protection|Combine encryption, access restrictions and audit records.
-Data sovereignty|Respect jurisdiction-specific controls on data handling.
-Audit trails|Preserve auditability for regulated systems and AI services.
-Data residency|Constrain deployments and data transfers to approved Regions.
-Compliance evidence|Collect and report evidence using Artifact and relevant records.
-Risk assessment|Identify threats and choose architecture-level mitigations.
-T|2.5|Responsible AI and security|Manage AI content, permissions and approval controls.
-AI content controls|Apply Bedrock Guardrails to filter and constrain AI outputs.
-AI access|Manage identity and permissions for generative AI applications and agents.
-Human oversight|Add approval checkpoints to automated AI operations.
-D|3|Cost-Optimized Architecture Design|15|Manage purchasing, data movement, spending visibility and storage efficiency.
-T|3.1|AWS pricing options|Choose pricing and capacity approaches that fit utilization patterns.
-Purchase commitments|Compare on-demand, Spot, reservations, Savings Plans and capacity commitments.
-Compute efficiency|Match Graviton, Lambda or Step Functions workflow types to costs and requirements.
-Rightsizing|Use utilization signals, Compute Optimizer and flexible scaling options.
-AI workload economics|Select inference tiers and apply batching or caching to reduce costs.
-T|3.2|Network and transfer cost|Reduce avoidable network charges while retaining performance and reliability.
-Content delivery|Choose origins, caching and failover with CloudFront and Origin Shield.
-Network transfer|Evaluate VPC endpoints, NAT and zone-aware routing to avoid unnecessary charges.
-Replication cost|Balance cross-Region replication needs against cost in S3 or DynamoDB.
-Network service pricing|Account for Transit Gateway and PrivateLink processing charges.
-AI transfer|Evaluate cross-Region inference traffic and associated expenses.
-T|3.3|Cost allocation and visibility|Attribute expenses to owners and monitor budgets.
-Cost tags|Organize billing labels by project, environment and business unit.
-Billing analytics|Use Cost Explorer and Cost and Usage Reports to analyze spend.
-Tag enforcement|Apply Config, SCP or tag policies for consistent attribution.
-Chargeback|Allocate costs with categories, split allocation and Bedrock token tracking.
-Cost alerts|Use budgets and anomaly monitoring to detect deviations.
-T|3.4|Storage and database economics|Control storage, database, backup and observability costs.
-Storage tiers|Apply S3 and EFS lifecycle transitions and intelligent tiering.
-Block storage|Choose EBS volume class and IOPS based on actual needs.
-Database capacity|Evaluate DynamoDB modes, RDS reservations and Aurora pricing options.
-Backup retention|Set cost-aware backup and snapshot retention.
-Observability cost|Filter logs, aggregate metrics and tune retention periods.
-D|4|Resilience, Migration, and Business Continuity|15|Plan migrations, disaster recovery and robust continuity measures.
-T|4.1|Migration strategies|Assess and transition workloads while choosing modernization paths.
-Portfolio assessment|Map dependencies and schedule migration groups.
-Rehosting|Move existing workloads using AWS Transform MGN or related migration tools.
-Data migration|Plan transfers with DMS and DataSync.
-Replatforming|Move workloads to managed RDS, Aurora, ECS or Lambda to reduce operations.
-Refactoring|Use incremental modernization, decomposition and serverless patterns.
-Legacy modernization|Evaluate modernization approaches for mainframes, applications and databases.
-T|4.2|Disaster recovery|Select recovery architecture and test its effectiveness.
-Recovery objectives|Choose recovery plans based on RTO, RPO and budget.
-Continuous replication|Use Elastic Disaster Recovery for rapid recovery of systems.
-Recovery procedures|Assess resilience and codify recovery steps in runbooks.
-Multi-Region failover|Replicate data and route failover with Route 53, ARC or Global Accelerator.
-Recovery testing|Validate disaster recovery plans and recovery objectives.
-Container continuity|Design redundant ECS or EKS clusters for outages and recovery.
-T|4.3|Business continuity|Protect backups, test resilience and reduce the impact of failures.
-Backup governance|Centralize policies and cross-account backups using AWS Backup.
-Failover exercises|Test failure detection and measure recovery duration using controlled experiments.
-Resilient systems|Design redundant, fault-tolerant and self-repairing components.
-Data immutability|Prevent unwanted removal with object, snapshot and backup vault locks.
-Chaos engineering|Use controlled experiments and steady-state measures to test resilience.
-D|5|Operational Excellence and Automation|20|Improve delivery, observability and reliability through repeatable automation.
-T|5.1|Infrastructure as code|Use code to provision, govern and replicate environments.
-Infrastructure definitions|Compare CloudFormation and CDK approaches.
-Policy as code|Validate deployments, identify drift and enforce controls with hooks, aspects and policies.
-Secrets|Reference Secrets Manager or Parameter Store instead of embedding secrets in code.
-Distributed provisioning|Deploy infrastructure across accounts and Regions with StackSets.
-T|5.2|CI/CD and DevSecOps|Build secure delivery pipelines and recoverable deployments.
-Delivery pipelines|Coordinate build and deploy stages using AWS developer tools.
-Artifact security|Scan for vulnerabilities and sign build artifacts.
-Cross-account delivery|Delegate deployment roles and promote artifacts across accounts or Regions.
-AI evaluation|Validate generated outputs and application quality with Bedrock Evaluations.
-Deployment strategies|Compare rolling, canary and blue/green releases with rollback.
-T|5.3|Observability and monitoring|Collect and interpret service, application and AI signals.
-Instrumentation|Correlate metrics, logs and traces with CloudWatch, X-Ray or OpenTelemetry.
-Container monitoring|Collect ECS and EKS signals using Container Insights.
-Centralized logging|Use cross-account subscriptions and S3 archival storage.
-Alerting|Trigger notifications and operational response from CloudWatch alarms.
-AI telemetry|Monitor inference latency, drift and model or agent performance.
-User experience|Measure synthetic transactions and actual user behavior with Synthetics and RUM.
-Service objectives|Define measurable service indicators and monitor SLOs.
-T|5.4|Operational automation|Automate responses and failure recovery with safeguards.
-Health and capacity|Use metrics, events, systems automation and service quotas to plan responses.
-Controlled remediation|Limit automated responses with circuit breakers, retries, bulkheads and rate limits.
-Scaling policies|Choose metric-based, predictive or scheduled capacity adjustments.
-Automatic recovery|Replace unhealthy instances or tasks and retry failed serverless executions.
-Runbooks|Automate incident response, patching and scaling procedures.
+# SAP-C03 学習範囲の日本語要約（AWS公式ガイドへのリンクは syllabus.py で生成）
+D|1|クラウドアーキテクチャの設計と実装|25|クラウドネイティブなシステム、AI、ハイブリッド接続、ネットワーク、データベース、ストレージを設計する。
+T|1.1|クラウドネイティブアーキテクチャ|スケーラブルな分散システムを実現するマネージドサービスとアプリケーション設計パターンを選ぶ。
+イベント駆動型メッセージング|EventBridge、SNS、SQS、Kinesis で配信、順序保証、重複排除の方式を選択する。
+ステートレスアプリケーション|DynamoDB、S3、ElastiCache などの外部ストアに状態を保存する。
+サーバーレスデータパイプライン|Kinesis、Glue、Athena、Lambda でストリームやファイルを処理・分析する。
+耐久性のあるワークフロー|Step Functions や Lambda の耐久実行で長時間の処理を調整する。
+イベントルーティング|イベントバスで AWS アカウントやリージョン間のイベントを転送する。
+コンテナオーケストレーション|マイクロサービスに ECS、EKS、Fargate を選択する。
+サービスメッシュ|VPC Lattice や ECS Service Connect でサービス間接続と可視性を確保する。
+コンテナイメージ|ECR でイメージをスキャンし、保存期間を管理する。
+ワークロードのスケーリング|Lambda の同時実行数、Kubernetes、ECS のスケールを需要に合わせる。
+イングレス|トラフィックに応じてロードバランサー、API Gateway、Kubernetes のイングレスを選ぶ。
+エッジコンピューティング|CloudFront Functions や Lambda@Edge で低遅延要件を満たす。
+リアルタイムアプリケーション|WebSocket やパブリッシュ・サブスクライブでリアルタイム更新を実現する。
+テナント分離|共有・専用リソース、テナント ID、行単位の分離、暗号鍵を比較する。
+T|1.2|AI・機械学習の統合|マネージド AI サービスを選び、アプリケーションの設計に組み込む。
+生成 AI の統合|複数の AWS アカウントにまたがるアプリケーションに Bedrock を統合する。
+AI エージェント|AgentCore と Bedrock でエージェントをツールや知識ソースに接続する。
+機械学習推論|SageMaker AI エンドポイントなどで推論の実行環境を設計する。
+検索拡張生成（RAG）|データ取り込み、ベクトル検索、ナレッジベースの構成を選ぶ。
+T|1.3|ハイブリッドクラウドの統合|AWS とオンプレミスにまたがるワークロードの接続とモダナイゼーションを設計する。
+ハイブリッド接続|Direct Connect、VPN、Transit Gateway を組み合わせて冗長性を高める。
+データ同期|DataSync、Storage Gateway、Transfer Family から転送方式を選ぶ。
+レガシーシステムの統合|API Gateway、Lambda、Amazon MQ でデータを変換・交換する。
+ハイブリッド DNS|プライベートホストゾーン、Resolver エンドポイント、条件付き転送を設計する。
+ハイブリッドコンピューティング|Outposts、Local Zones、オンプレミスの ECS・EKS を比較する。
+T|1.4|ネットワークアーキテクチャ|アカウント、リージョン、外部環境にまたがる安全なネットワークを設計する。
+複数 VPC の接続|PrivateLink、ピアリングなどの接続方式を選ぶ。
+VPC の構成|サブネット、IPAM によるアドレス管理、ネットワーク分離を設計する。
+ネットワークセキュリティ|ファイアウォール、WAF、セキュリティグループで通信を検査・制御する。
+IPv6 移行|IPv6 の導入と IPv4 との共存を計画する。
+グローバルルーティング|Route 53 のルーティングポリシーや Global Accelerator を選ぶ。
+T|1.5|データ・ストレージ・データベースの設計|信頼性、データ量、性能要件に合うデータサービスとアクセス方式を選ぶ。
+データレイクとレイクハウス|S3、Lake Formation、Redshift Spectrum、Iceberg で共有分析基盤を構築する。
+分析パイプライン|EMR、Redshift、MSK、AppFlow でバッチ処理やストリーム処理を選ぶ。
+データベースの選択|アクセスパターンと整合性要件に応じて RDS、Aurora、DynamoDB、Redshift を選ぶ。
+データベースの拡張|レプリケーション、グローバルテーブル、マルチ AZ で可用性を高める。
+ストレージの選択|ワークロードに応じてオブジェクト、ブロック、ファイルストレージを選ぶ。
+キャッシュ|ElastiCache や DAX で応答時間を改善する。
+データカタログと共有|Glue Data Catalog、Lake Formation、Clean Rooms でデータ共有を制御する。
+D|2|セキュリティ、コンプライアンス、ガバナンス|25|ID、暗号化、マルチアカウント環境、規制対応、AI ワークロードを保護する。
+T|2.1|ID セキュリティ|信頼されたフェデレーションと最小権限で利用者とワークロードの ID を管理する。
+ID フェデレーション|IAM Identity Center、SAML、OIDC、SCIM で外部 ID 基盤を接続する。
+アプリケーションアクセス|Cognito、OAuth、EKS Pod Identity で認証・認可する。
+最小権限|一時的なロール認証情報、クロスアカウント権限、アクセス許可境界、ABAC を設計する。
+データ境界|Access Analyzer、エンドポイント制限、Verified Access で外部アクセスを制限する。
+ハイブリッドワークロードの ID|Roles Anywhere で AWS 外のワークロードに一時的な認証情報を発行する。
+T|2.2|暗号化と鍵管理|データを保護し、暗号化の制御を管理する。
+保存データの暗号化|KMS のカスタマー管理キーとローテーションを計画する。
+通信の保護|ACM や Private CA で TLS と証明書を管理する。
+ハードウェアセキュリティ|規制対応の専用暗号処理に CloudHSM を評価する。
+耐量子計算機暗号|将来の脅威に備え KMS が対応する ML-DSA や ML-KEM を検討する。
+T|2.3|マルチアカウントガバナンス|組織全体で一貫した統制を設定・適用する。
+組織構造|組織単位、Organizations、Control Tower でガードレールとアカウント作成を管理する。
+一元的な可視性|CloudTrail、Config、セキュリティログ、AI 呼び出し記録を集約する。
+リソース共有|RAM や Transit Gateway でアカウント間共有を制御する。
+ポリシーの適用|サービスコントロールポリシーとリソースコントロールポリシーを適用する。
+コンプライアンス監視|Config と Security Hub CSPM で準拠状況を自動確認する。
+脆弱性管理|Inspector、Systems Manager でスキャンとパッチ適用を行う。
+T|2.4|規制コンプライアンス|証跡、データ保護、法域の要件を満たすシステムを設計する。
+データ保護|暗号化、アクセス制限、監査記録を組み合わせる。
+データ主権|データの取り扱いに関する法域固有の制約を遵守する。
+監査証跡|規制対象システムや AI サービスの監査可能性を維持する。
+データ所在地|承認されたリージョンにデプロイ先とデータ転送を制限する。
+コンプライアンス証跡|Artifact と関連記録を使い、証拠を収集・報告する。
+リスク評価|脅威を特定し、設計段階で緩和策を選ぶ。
+T|2.5|責任ある AI とセキュリティ|AI のコンテンツ、アクセス権限、承認制御を管理する。
+AI コンテンツの制御|Bedrock Guardrails で AI の出力をフィルタリング・制限する。
+AI アクセス|生成 AI アプリケーションとエージェントの ID および権限を管理する。
+人間による監督|自動化された AI 操作に承認ステップを設ける。
+D|3|コスト最適化アーキテクチャの設計|15|料金、データ転送、支出の可視化、ストレージ効率を管理する。
+T|3.1|AWS の料金オプション|利用状況に適した料金体系とキャパシティを選択する。
+購入オプション|オンデマンド、Spot、予約、Savings Plans、容量確保を比較する。
+コンピューティング効率|コストと要件に合わせて Graviton、Lambda、Step Functions の実行方式を選ぶ。
+適正サイズ化|利用率、Compute Optimizer、柔軟なスケーリングを活用する。
+AI ワークロードのコスト|推論の料金階層、バッチ処理、キャッシュでコストを削減する。
+T|3.2|ネットワークと転送コスト|性能と信頼性を保ちつつ不要な通信費用を削減する。
+コンテンツ配信|CloudFront と Origin Shield でオリジン、キャッシュ、フェイルオーバーを設計する。
+ネットワーク転送|VPC エンドポイント、NAT、AZ を考慮したルーティングで不要な料金を抑える。
+レプリケーションコスト|S3 や DynamoDB のリージョン間複製とコストのバランスを取る。
+ネットワークサービスの料金|Transit Gateway と PrivateLink の処理料金を考慮する。
+AI データ転送|リージョン間推論の通信と関連費用を評価する。
+T|3.3|コスト配分と可視化|費用を担当者に割り当て、予算を監視する。
+コスト配分タグ|プロジェクト、環境、事業部門ごとに請求用タグを整理する。
+請求分析|Cost Explorer とコスト・使用状況レポートで支出を分析する。
+タグの適用|Config、SCP、タグポリシーで一貫したコスト配分を実現する。
+費用の割り当て|コストカテゴリ、分割配分、Bedrock のトークン追跡を使って費用を割り当てる。
+コストアラート|予算と異常検知で支出の逸脱を検出する。
+T|3.4|ストレージとデータベースのコスト|ストレージ、データベース、バックアップ、監視の費用を管理する。
+ストレージ階層|S3 と EFS のライフサイクル移行や自動階層化を適用する。
+ブロックストレージ|実際の要件に合わせて EBS の種類と IOPS を選ぶ。
+データベース容量|DynamoDB のモード、RDS の予約、Aurora の料金方式を比較する。
+バックアップ保存期間|コストを考慮してバックアップやスナップショットの保存期間を決める。
+監視コスト|ログのフィルタリング、メトリクスの集約、保存期間の調整を行う。
+D|4|回復性、移行、事業継続性|15|移行、災害復旧、堅牢な事業継続策を計画する。
+T|4.1|移行戦略|ワークロードを評価・移行し、モダナイゼーションの方針を選ぶ。
+ポートフォリオ評価|依存関係を可視化し、移行グループのスケジュールを立てる。
+リホスト|AWS Transform MGN などの移行ツールで既存ワークロードを移す。
+データ移行|DMS と DataSync でデータ転送を計画する。
+リプラットフォーム|RDS、Aurora、ECS、Lambda への移行で運用負荷を減らす。
+リファクタリング|段階的なモダナイゼーション、分割、サーバーレス設計を活用する。
+レガシーのモダナイゼーション|メインフレーム、アプリケーション、データベースの近代化手法を評価する。
+T|4.2|災害復旧|復旧アーキテクチャを選択し、有効性を検証する。
+復旧目標|RTO、RPO、予算に基づいて復旧計画を選ぶ。
+継続的なレプリケーション|Elastic Disaster Recovery で迅速なシステム復旧を実現する。
+復旧手順|回復性を評価し、ランブックで復旧手順を定義する。
+マルチリージョンのフェイルオーバー|データを複製し、Route 53、ARC、Global Accelerator で切り替える。
+復旧試験|災害復旧計画と復旧目標の達成を検証する。
+コンテナの継続性|障害・復旧に備えて冗長な ECS・EKS クラスターを設計する。
+T|4.3|事業継続性|バックアップを保護し、回復性を検証して障害の影響を減らす。
+バックアップガバナンス|AWS Backup でポリシーとクロスアカウントバックアップを集中管理する。
+フェイルオーバー訓練|制御された実験で障害検知を試し、復旧時間を測定する。
+回復性のあるシステム|冗長性、耐障害性、自己修復機能を備えた構成を設計する。
+データの不変性|オブジェクト、スナップショット、バックアップボールトのロックで削除を防ぐ。
+カオスエンジニアリング|制御された実験と定常状態の指標で回復性を検証する。
+D|5|運用上の優秀性と自動化|20|繰り返し可能な自動化により、リリース、可観測性、信頼性を改善する。
+T|5.1|コードによるインフラ管理|コードで環境の作成、統制、複製を行う。
+インフラ定義|CloudFormation と CDK の方式を比較する。
+コードによるポリシー管理|フック、アスペクト、ポリシーでデプロイ検証、ドリフト検出、統制を行う。
+シークレット管理|コードに認証情報を埋め込まず Secrets Manager や Parameter Store を参照する。
+分散プロビジョニング|StackSets で複数アカウント・リージョンにインフラを展開する。
+T|5.2|CI/CD と DevSecOps|安全なリリースパイプラインと復旧可能なデプロイを構築する。
+リリースパイプライン|AWS の開発者ツールでビルドとデプロイを連携する。
+成果物のセキュリティ|脆弱性をスキャンし、ビルド成果物に署名する。
+クロスアカウントのリリース|デプロイロールを委任し、アカウントやリージョン間で成果物を展開する。
+AI 評価|Bedrock Evaluations で生成結果とアプリケーション品質を検証する。
+デプロイ戦略|ローリング、カナリア、ブルーグリーン方式とロールバックを比較する。
+T|5.3|可観測性と監視|サービス、アプリケーション、AI の動作情報を収集・分析する。
+計測とトレーシング|CloudWatch、X-Ray、OpenTelemetry でメトリクス、ログ、トレースを関連付ける。
+コンテナ監視|Container Insights で ECS・EKS の動作情報を収集する。
+ログの集中管理|クロスアカウントのサブスクリプションと S3 のアーカイブを使用する。
+アラート|CloudWatch アラームで通知と運用対応を起動する。
+AI テレメトリ|推論の遅延、ドリフト、モデル・エージェントの性能を監視する。
+ユーザー体験|Synthetics と RUM で疑似トランザクションと実利用者の動作を測定する。
+サービス目標|測定可能なサービス指標を定義し、SLO を監視する。
+T|5.4|運用の自動化|安全対策を備えた自動対応と障害復旧を設計する。
+正常性と容量|メトリクス、イベント、システム自動化、サービスクォータで対応を計画する。
+制御された修復|サーキットブレーカー、再試行、バルクヘッド、レート制限で自動対応を制御する。
+スケーリングポリシー|メトリクスベース、予測、スケジュールによる容量調整を選ぶ。
+自動復旧|異常なインスタンスやタスクの置換、失敗したサーバーレス処理の再試行を行う。
+ランブック|障害対応、パッチ適用、スケーリングの手順を自動化する。

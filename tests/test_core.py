@@ -47,6 +47,27 @@ class TestCore(unittest.TestCase):
         self.path.write_text("invalid")
         with self.assertRaises(ValueError): Store(self.path)
         self.assertEqual(self.path.read_text(),"invalid")
+    def test_difficulty_persistence_and_backward_compatibility(self):
+        with self.store.transaction() as data:
+            data["settings"].pop("difficulty",None)
+        self.assertEqual(Store(self.path).settings()["difficulty"],"normal")
+        for difficulty in ("easy","normal","hard"):
+            self.store.save_settings({"difficulty":difficulty})
+            self.assertEqual(Store(self.path).settings()["difficulty"],difficulty)
+            with patch("learning.ask",return_value={"question":"問題","expected_answer":"模範解答"}) as ask:
+                generate(SKILLS["1.1.1"],"ChatGPT","test",difficulty=difficulty)
+                self.assertEqual(ask.call_args.args[3]["difficulty"],difficulty)
+                self.assertTrue(ask.call_args.args[3]["difficulty_criteria"])
+                self.assertIn("日本語",ask.call_args.args[2])
+            ident=self.store.add_question("1.1.1","問題","解答","ChatGPT","test",difficulty)
+            self.assertEqual(self.store.get_question(ident)["difficulty"],difficulty)
+        self.store.save_settings({"difficulty":"unknown"})
+        self.assertEqual(self.store.settings()["difficulty"],"normal")
+    def test_syllabus_japanese(self):
+        import re
+        for item in [*DOMAINS,*(t for d in DOMAINS for t in d["tasks"]),*SKILLS.values()]:
+            for field in ("title","description"):
+                self.assertRegex(item[field],r"[ぁ-んァ-ン一-龯]")
     def test_timestamp(self):
         self.assertEqual(timestamp("2026-12-29T01:12:00+00:00"),"2026/12/29 10:12")
     def test_invalid_evaluation(self):

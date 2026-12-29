@@ -1,5 +1,9 @@
 [theme]
-primaryColor = "#E87627"
+base = "dark"
+primaryColor = "#F39A56"
+backgroundColor = "#0E1117"
+secondaryBackgroundColor = "#1B202B"
+textColor = "#E9EDF3"
 font = "sans serif"
 [server]
 address = "127.0.0.1"

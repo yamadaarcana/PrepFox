@@ -8,9 +8,10 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from difficulty import DEFAULT_DIFFICULTY, normalize_difficulty
 
 DEFAULTS = {"writer_provider": "ChatGPT", "writer_model": "gpt-6.2-sol",
-            "evaluator_provider": "ChatGPT", "evaluator_model": "gpt-6.2-sol"}
+            "evaluator_provider": "ChatGPT", "evaluator_model": "gpt-6.2-sol", "difficulty": DEFAULT_DIFFICULTY}
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -24,10 +25,10 @@ def in_scope(skill, prefix):
 def initial_data():
     questions = []
     for ident, skill, body, expected in [
-        ("sample-0012", "1.1.1", "An order-processing application needs to preserve event order per customer while preventing duplicate fulfillment. Which AWS messaging and processing patterns would you select, and why?", "SQS FIFO with message group IDs per customer; discuss deduplication windows, durable consumer idempotency and independent groups."),
-        ("sample-0013", "1.1.2", "A web application stores user sessions in individual EC2 instances. Users lose sessions during scaling. Propose a stateless design that retains session information.", "Move session state to DynamoDB or ElastiCache; describe expiry, availability and horizontal scaling.")
+        ("sample-0012", "1.1.1", "注文処理アプリケーションでは、顧客ごとのイベント順序を維持しつつ、重複した注文処理を防ぐ必要があります。どの AWS メッセージングサービスと処理方式を選択しますか。理由も説明してください。", "顧客ごとにメッセージグループ ID を設定した SQS FIFO を使用する。重複排除期間、コンシューマーの永続的な冪等性、グループ単位の独立した並列処理を説明する。"),
+        ("sample-0013", "1.1.2", "ウェブアプリケーションは各 EC2 インスタンス内にユーザーセッションを保存しています。スケーリング時にセッションが失われます。セッションを維持できるステートレスな設計を提案してください。", "セッション状態を DynamoDB または ElastiCache に外部化する。有効期限、可用性、水平スケーリングについて説明する。")
     ]:
-        questions.append(dict(id=ident,skill=skill,body=body,expected=expected,provider="Sample",model="Original practice",created=now(),bookmarked=False))
+        questions.append(dict(id=ident,skill=skill,body=body,expected=expected,provider="Sample",model="Original practice",created=now(),bookmarked=False,difficulty=DEFAULT_DIFFICULTY))
     return {"schema":1,"questions":questions,"attempts":[],"settings":DEFAULTS.copy()}
 
 class Store:
@@ -37,7 +38,20 @@ class Store:
         self.path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         self.lock=self.path.with_suffix(self.path.suffix+".lock")
         # Only initialize if absent; never silently replace corrupt data.
-        with self.transaction(): pass
+        with self.transaction() as data:
+            self._localize_samples(data)
+
+    @staticmethod
+    def _localize_samples(data):
+        old = {
+            "sample-0012": ("An order-processing application needs to preserve event order per customer while preventing duplicate fulfillment. Which AWS messaging and processing patterns would you select, and why?", "SQS FIFO with message group IDs per customer; discuss deduplication windows, durable consumer idempotency and independent groups."),
+            "sample-0013": ("A web application stores user sessions in individual EC2 instances. Users lose sessions during scaling. Propose a stateless design that retains session information.", "Move session state to DynamoDB or ElastiCache; describe expiry, availability and horizontal scaling."),
+        }
+        localized={q["id"]:q for q in initial_data()["questions"]}
+        for q in data["questions"]:
+            if q.get("provider")=="Sample" and old.get(q.get("id"))==(q.get("body"),q.get("expected")):
+                replacement=localized[q["id"]]
+                q.update(body=replacement["body"],expected=replacement["expected"],difficulty=DEFAULT_DIFFICULTY)
 
     @contextmanager
     def transaction(self, write=True):
@@ -47,7 +61,7 @@ class Store:
             absent=not self.path.exists()
             data=initial_data() if absent else json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(data,dict) or data.get("schema")!=1 or not isinstance(data.get("questions"),list) or not isinstance(data.get("attempts"),list) or not isinstance(data.get("settings"),dict):
-                raise ValueError("Unsupported or damaged PrepFox JSON file. Restore a backup before continuing.")
+                raise ValueError("PrepFox の JSON ファイルが破損しているか、未対応の形式です。バックアップを復元してください。")
             before=json.dumps(data,ensure_ascii=False,sort_keys=True) if write else None
             yield data
             if write and (absent or before!=json.dumps(data,ensure_ascii=False,sort_keys=True)):
@@ -73,17 +87,17 @@ class Store:
     def get_question(self, ident):
         with self.transaction(False) as d: return next((q for q in d["questions"] if q["id"]==ident),None)
 
-    def add_question(self, skill, body, expected, provider, model):
+    def add_question(self, skill, body, expected, provider, model, difficulty=DEFAULT_DIFFICULTY):
         ident=uuid.uuid4().hex
         with self.transaction() as d:
-            d["questions"].append(dict(id=ident,skill=skill,body=body,expected=expected,provider=provider,model=model,created=now(),bookmarked=False))
+            d["questions"].append(dict(id=ident,skill=skill,body=body,expected=expected,provider=provider,model=model,created=now(),bookmarked=False,difficulty=normalize_difficulty(difficulty)))
         return ident
 
     def bookmark(self, ident, enabled):
         with self.transaction() as d:
             for q in d["questions"]:
                 if q["id"]==ident: q["bookmarked"]=bool(enabled); return
-            raise ValueError("Question not found")
+            raise ValueError("問題が見つかりません")
 
     def attempts(self, ident):
         with self.transaction(False) as d:
@@ -92,7 +106,7 @@ class Store:
     def add_attempt(self, ident, answer, evaluation, provider, model):
         attempt_id=uuid.uuid4().hex
         with self.transaction() as d:
-            if not any(q["id"]==ident for q in d["questions"]): raise ValueError("Question not found")
+            if not any(q["id"]==ident for q in d["questions"]): raise ValueError("問題が見つかりません")
             d["attempts"].append(dict(id=attempt_id,question_id=ident,answer=answer,score=evaluation["score"],evaluation=evaluation,provider=provider,model=model,created=now()))
         return attempt_id
 
@@ -113,10 +127,15 @@ class Store:
             return dict(questions=len(questions), attempts=len(attempts), mastery=round(sum(averages)/len(averages)) if averages else None,covered=len(averages),total=total_skills)
 
     def settings(self):
-        with self.transaction(False) as d: return DEFAULTS | {k:v for k,v in d["settings"].items() if k in DEFAULTS}
+        with self.transaction(False) as d:
+            prefs=DEFAULTS | {k:v for k,v in d["settings"].items() if k in DEFAULTS}
+            prefs["difficulty"]=normalize_difficulty(prefs["difficulty"])
+            return prefs
 
     def save_settings(self, values):
-        with self.transaction() as d: d["settings"].update({k:v for k,v in values.items() if k in DEFAULTS})
+        values={k:v for k,v in values.items() if k in DEFAULTS}
+        if "difficulty" in values: values["difficulty"]=normalize_difficulty(values["difficulty"])
+        with self.transaction() as d: d["settings"].update(values)
 
     def export(self):
         with self.transaction(False) as d: return json.dumps(d,ensure_ascii=False,indent=2)+"\n"

@@ -2,11 +2,11 @@
 from pathlib import Path
 BASE = 'https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-professional-03/'
 EXAM_URL = BASE + 'solutions-architect-professional-03.html'
-EXAM_DESCRIPTION = 'Demonstrate advanced AWS architectural expertise by designing optimized solutions grounded in the Well-Architected Framework, including complex multi-account environments.'
+EXAM_DESCRIPTION = 'AWS Well-Architected フレームワークに基づき、複雑なマルチアカウント環境を含む最適なソリューションを設計する高度なアーキテクチャ能力を測定する。'
 
 def load_syllabus(path=None):
     domains = []
-    for line in Path(path or Path(__file__).with_name('syllabus.txt')).read_text().splitlines():
+    for line in Path(path or Path(__file__).with_name('syllabus.txt')).read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.startswith('#'): continue
         fields = line.split('|')
         if fields[0] == 'D':

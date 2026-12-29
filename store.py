@@ -116,7 +116,9 @@ class Store:
     def add_question(self, skill, body, expected, provider, model, difficulty=DEFAULT_DIFFICULTY):
         ident=uuid.uuid4().hex
         with self.transaction() as d:
-            number=max((q["number"] for q in d["questions"] if q["skill"]==skill),default=0)+1
+            highest_existing=max((q["number"] for q in d["questions"] if q["skill"]==skill),default=0)
+            highest_deleted=d.get("deleted_number_max",{}).get(skill,0)
+            number=max(highest_existing,highest_deleted)+1
             d["questions"].append(dict(id=ident,skill=skill,body=body,expected=expected,provider=provider,model=model,created=now(),bookmarked=False,difficulty=normalize_difficulty(difficulty),number=number))
         return ident
 
@@ -136,6 +138,20 @@ class Store:
             if not any(q["id"]==ident for q in d["questions"]): raise ValueError("問題が見つかりません")
             d["attempts"].append(dict(id=attempt_id,question_id=ident,answer=answer,score=evaluation["score"],evaluation=evaluation,provider=provider,model=model,created=now()))
         return attempt_id
+
+    def delete_question(self, ident):
+        """Atomically delete one question, its bookmark, and every associated attempt."""
+        with self.transaction() as d:
+            question=next((q for q in d["questions"] if q["id"]==ident),None)
+            if question is None:
+                return False
+            # Keep display numbers stable even when the newest question is removed.
+            highest=d.setdefault("deleted_number_max",{})
+            skill=question["skill"]
+            highest[skill]=max(highest.get(skill,0),question["number"])
+            d["questions"]=[q for q in d["questions"] if q["id"]!=ident]
+            d["attempts"]=[a for a in d["attempts"] if a["question_id"]!=ident]
+            return True
 
     def delete_attempts(self, ident):
         with self.transaction() as d:

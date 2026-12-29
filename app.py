@@ -111,8 +111,10 @@ def stats_html(prefix, pane=False):
             ("平均点",f'{m["average_score"]:g}' if m["average_score"] is not None else "—")]
     items="".join(f"<span>{label}<b>{escape(value)}</b></span>" for label,value in values)
     if pane:
-        covered,total=m["covered"],m["total"]
-        coverage=f'<div class="prepfox-coverage"><span>学習済みスキル　{covered}/{total}</span><progress value="{covered}" max="{max(total,1)}" aria-label="学習済みスキル {covered}/{total}"></progress></div>'
+        coverage=""
+        if prefix not in SKILLS:
+            covered,total=m["covered"],m["total"]
+            coverage=f'<div class="prepfox-coverage"><span>学習済みスキル　{covered}/{total}</span><progress value="{covered}" max="{max(total,1)}" aria-label="学習済みスキル {covered}/{total}"></progress></div>'
         st.markdown(f'<div class="prepfox-stats-pane"><div class="prepfox-stats">{items}</div>{coverage}</div>',unsafe_allow_html=True)
     else:
         st.markdown(f'<div class="prepfox-stats prepfox-row-stats">{items}</div>',unsafe_allow_html=True)
@@ -349,12 +351,18 @@ def render_question(q):
             else:
                 with st.expander(f'解答 #{number} · {timestamp(a["created"])} · {a["score"]}/100'):
                     render_attempt(a,number,older=True)
-        if attempts:
-            with st.expander("解答履歴の削除"):
-                st.warning("この問題の解答履歴をすべて削除します。問題とブックマークは残ります。")
-                confirmed=st.checkbox("確認しました",key=f'confirm-{q["id"]}')
-                if st.button("履歴を削除",disabled=not confirmed,key=f'delete-{q["id"]}'):
-                    store.delete_attempts(q["id"]); st.rerun()
+        with st.expander("削除"):
+            st.warning("この問題とすべての解答・採点結果・ブックマークを削除します。元に戻せません。")
+            confirmed=st.checkbox("確認しました",key=f'confirm-{q["id"]}')
+            if st.button("削除",disabled=not confirmed,key=f'delete-{q["id"]}'):
+                try:
+                    store.delete_question(q["id"])
+                except (OSError,ValueError):
+                    st.error("削除できませんでした。保存領域を確認してください。")
+                else:
+                    if question_id==q["id"] and "q" in st.query_params:
+                        del st.query_params["q"]
+                    st.rerun()
 
 def bookmarks_page():
     st.header("ブックマーク")
@@ -434,4 +442,4 @@ if scope:
         guide=domain["url"] if "." not in scope else next(t for t in domain["tasks"] if t["id"]==scope)["url"]
 st.divider()
 st.markdown(f"[AWS 公式試験ガイド]({guide})")
-st.caption("PrepFox v0.7.0 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")
+st.caption("PrepFox v0.8.0 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")

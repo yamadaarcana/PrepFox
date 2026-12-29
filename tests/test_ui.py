@@ -6,7 +6,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs
 from streamlit.testing.v1 import AppTest
 from store import Store
-from syllabus import DOMAINS, SKILLS
+from syllabus import DOMAINS, SKILLS, skill_ids
 
 
 class FakeJob:
@@ -44,8 +44,10 @@ class TestUI(unittest.TestCase):
             self.assertTrue(any('問題数' in m.value and '回答数' in m.value and '平均点' in m.value and '学習済みスキル' in m.value and '<progress value="0" max="115"' in m.value for m in app.markdown))
             self.follow(app,"1 ·")
             self.assertTrue(any("分野 1:" in h.value for h in app.header))
+            self.assertTrue(any(f'<progress value="0" max="{len(skill_ids("1"))}"' in m.value for m in app.markdown))
             self.assertFalse(any(x.proto.label.startswith("←") for x in app.get("page_link")))
             self.follow(app,"1.1 ·")
+            self.assertTrue(any(f'<progress value="0" max="{len(skill_ids("1.1"))}"' in m.value for m in app.markdown))
             domain=DOMAINS[0]
             task=domain["tasks"][0]
             domain_label=f'{domain["id"]} · {domain["title"]}'
@@ -85,7 +87,10 @@ class TestUI(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertTrue(any("74/100" in m.value for m in app.metric))
             self.assertTrue(any("Use a FIFO queue with customer message groups." in m.value for m in app.markdown))
-            self.assertTrue(any('<progress value="1" max="1"' in m.value for m in app.markdown))
+            panel=next(m.value for m in app.markdown if m.value.startswith('<div class="prepfox-stats-pane">'))
+            self.assertNotIn("<progress",panel)
+            self.assertNotIn("学習済みスキル",panel)
+            self.assertIn("回答数<b>1</b>",panel)
             app.button(key="bookmark-sample-0012").click().run()
             self.follow(app,"ブックマーク")
             self.assertFalse(any(x.proto.label.startswith("スキル 1.1.1 · 問題 #1") for x in app.get("page_link")))
@@ -209,6 +214,51 @@ class TestUI(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertTrue(any(h.value.startswith("スキル 1.1.1:") for h in app.header))
             self.assertEqual(app.text_area[0].key,"answer-text-sample-0012")
+
+    def test_delete_question_and_all_answers_from_skill(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
+            store=Store()
+            target="sample-0012"
+            other=store.add_question("1.1.1","Keep other question","A","ChatGPT","test")
+            result={"score":80,"scores":{"technical_accuracy":32,"completeness":24,"reasoning":16,"terminology":8},"feedback":"Good.","example_answer":"Example."}
+            for ident in (target,other):
+                store.bookmark(ident,True)
+                store.add_attempt(ident,"Answer "+ident,result,"ChatGPT","test")
+            store.add_attempt(target,"Another answer",result,"ChatGPT","test")
+            app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
+            app.query_params={"scope":["1.1.1"],"q":[target]}
+            app.run()
+            self.assertFalse(app.exception)
+            delete=app.button(key=f"delete-{target}")
+            self.assertEqual(delete.label,"削除")
+            self.assertTrue(delete.disabled)
+            self.assertIsNotNone(Store().get_question(target))
+            app.checkbox(key=f"confirm-{target}").check().run()
+            self.assertFalse(app.button(key=f"delete-{target}").disabled)
+            app.button(key=f"delete-{target}").click().run()
+            self.assertFalse(app.exception)
+            self.assertIsNone(Store().get_question(target))
+            self.assertEqual(Store().attempts(target),[])
+            self.assertEqual(len(Store().attempts(other)),1)
+            self.assertEqual([q["id"] for q in Store().questions(bookmarked=True)],[other])
+            self.assertNotIn("q",app.query_params)
+            self.assertEqual(len(app.text_area),1)
+            self.assertEqual(app.text_area[0].key,f"answer-text-{other}")
+            self.follow(app,"履歴")
+            self.assertFalse(any("スキル 1.1.1 · 問題 #1" in x for x in app.selectbox[0].options))
+            self.assertTrue(any("スキル 1.1.1 · 問題 #2" in x for x in app.selectbox[0].options))
+            # Deletion is available even before the first answer.
+            app.query_params={}
+            self.follow(app,"学習")
+            app.query_params={"scope":["1.1.2"]}
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(app.button(key="delete-sample-0013").disabled)
+            app.checkbox(key="confirm-sample-0013").check().run()
+            app.button(key="delete-sample-0013").click().run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.text_area)
+            self.assertEqual(Store().questions("1.1.2"),[])
 
 
 if __name__=="__main__": unittest.main()

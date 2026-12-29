@@ -73,10 +73,11 @@ class TestUI(unittest.TestCase):
                     self.assertFalse(app.text_area)
 
     @staticmethod
-    def follow(app,label,scope=None):
+    def follow(app,label,scope=None,question=None):
         proto=next(item.proto for item in app.get("page_link")
                    if item.proto.label.strip("*").startswith(label)
-                   and (scope is None or parse_qs(item.proto.query_string).get("scope")==[scope]))
+                   and (scope is None or parse_qs(item.proto.query_string).get("scope")==[scope])
+                   and (question is None or parse_qs(item.proto.query_string).get("q")==[question]))
         app._page_hash=proto.page_script_hash
         app.query_params=parse_qs(proto.query_string)
         app.run()
@@ -124,7 +125,7 @@ class TestUI(unittest.TestCase):
             self.assertTrue(any(x.proto.label==task_label and parse_qs(x.proto.query_string)=={"scope":["1.1"]} for x in app.get("page_link")))
             self.assertTrue(any(m.value==f'1.1.1 · {SKILLS["1.1.1"]["title"]}' for m in app.markdown))
             self.assertEqual(len(app.text_area),1)
-            self.assertTrue(any("スキル 1.1.1 · 問題 #1" in h.value for h in app.subheader))
+            self.assertTrue(any("スキル 1.1.1 · #1" in h.value for h in app.subheader))
             self.assertFalse(any(x.proto.page=="answer" for x in app.get("page_link")))
             bookmark=app.button(key="bookmark-sample-0012")
             self.assertEqual(bookmark.label,"")
@@ -214,6 +215,32 @@ class TestUI(unittest.TestCase):
             self.assertEqual(len(app.dataframe[0].value),1)
             self.assertEqual(app.dataframe[0].value.iloc[0]["エラーコード"],"missing_json_object")
 
+    def test_batch_completion_keeps_study_draft(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}), patch("jobs.GenerationJob") as mock:
+            app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
+            app.query_params={"scope":["1.1.1"],"q":["sample-0012"]}
+            app.run()
+            app.selectbox(key="quantity-1.1.1").select(2).run()
+            gate=Event()
+            mock.return_value.result.side_effect=lambda: gate.wait(5) and ("Q","A")
+            app.button(key="gen-1.1.1").click().run()
+            batch=app.session_state["generation_job"]
+            key="answer-text-sample-0012"
+            app.session_state[key]="unfinished draft"
+            gate.set()
+            batch.worker.join(5)
+            # Simulate the two timer ticks without triggering a full page render.
+            with patch("streamlit.text_area") as render_answer:
+                for button in ("cancel-generation","gen-1.1.1"):
+                    app._run(fragment_id=app.button(key=button)._fragment_id)
+                render_answer.assert_not_called()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.query_params["q"],"sample-0012")
+            self.assertEqual(app.text_area(key=key).value,"unfinished draft")
+            self.assertFalse(app.button(key="gen-1.1.1").disabled)
+            self.assertFalse(self.history_links(app))
+            self.assertTrue(any("2 件" in m.value for m in app.success))
+
     def test_generation_cancel_and_complete(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}), patch("jobs.GenerationJob",FakeJob):
             app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
@@ -260,7 +287,9 @@ class TestUI(unittest.TestCase):
             first=self.history_links(app)
             self.assertEqual(len(first),20)
             self.assertEqual([parse_qs(x.query_string)["q"][0] for x in first],expected[:20])
-            self.assertEqual(first[0].label,"Scenario 22")
+            self.assertEqual(first[0].label,"→")
+            self.assertEqual(app.text[0].value,"Scenario 22")
+            self.assertTrue(any(m.value=="2026/12/28 10:24" for m in app.markdown))
             self.assertTrue(all(any(m.value==f"**{header}**" for m in app.markdown)
                                 for header in ("回答日時","スキル","問題#","問題文")))
             self.assertTrue(any(m.value=="—" for m in app.markdown))
@@ -281,7 +310,7 @@ class TestUI(unittest.TestCase):
             app.run()
             old_link=next(x for x in self.history_links(app) if parse_qs(x.query_string)["q"]==["sample-0013"])
             self.assertEqual(parse_qs(old_link.query_string),{"scope":["1.1.2"],"q":["sample-0013"]})
-            self.follow(app,old_link.label)
+            self.follow(app,old_link.label,"1.1.2")
             self.assertTrue(any(h.value.startswith("スキル 1.1.2:") for h in app.header))
             self.assertTrue(app.text_area)
             self.follow(app,"履歴")
@@ -309,7 +338,8 @@ class TestUI(unittest.TestCase):
             for tab in ("履歴","ブックマーク"):
                 self.follow(app,tab)
                 header=next(x for x in app if x.type=="flex_container" and "qtable-header-" in x.proto.id)
-                self.assertEqual(header.get("markdown")[0].value,"**問題文**")
+                self.assertEqual([m.value for m in header.get("markdown")],
+                                 ["**#**","**回答日時**","**作成日時**","**スキル**","**問題#**","**問題文**"])
                 row=next(x for x in app if x.type=="flex_container" and "qtable-row-" in x.proto.id)
                 self.assertTrue(row.get("column")[0].get("page_link"))
                 self.assertEqual([parse_qs(x.query_string)["q"][0] for x in self.history_links(app)],[q,other])
@@ -350,7 +380,7 @@ class TestUI(unittest.TestCase):
             self.follow(app,"1.1.1 ·")
             self.assertEqual(len(app.text_area),2)
             self.assertEqual({a.key for a in app.text_area},{"answer-text-sample-0012",f"answer-text-{second}"})
-            self.assertTrue(any("問題 #2" in h.value for h in app.subheader))
+            self.assertTrue(any("スキル 1.1.1 · #2" in h.value for h in app.subheader))
             self.follow(app,"履歴")
             app.query_params={"scope":["1.1.1"],"q":[second]}
             app.run()
@@ -358,7 +388,7 @@ class TestUI(unittest.TestCase):
             self.assertFalse(app.selectbox)
             self.assertFalse(app.text_area)
             row=next(x for x in self.history_links(app) if parse_qs(x.query_string)["q"]==[second])
-            self.follow(app,row.label)
+            self.follow(app,row.label,question=second)
             self.assertEqual(len(app.text_area),2)
             self.assertEqual(app.text_area[0].key,f"answer-text-{second}")
             # Simulate an already-rendered draft in the other form.

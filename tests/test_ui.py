@@ -1,4 +1,6 @@
 import os
+from threading import Event
+from concurrent.futures import wait, CancelledError
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,15 +18,60 @@ class FakeJob:
         self.provider=payload["provider"]
         self.model=payload["model"]
         self.difficulty=payload["difficulty"]
-        self.done=False
+        self.ready=Event()
         self.cancelled=False
     def cancel(self):
         self.cancelled=True
+        self.ready.set()
     def result(self):
+        assert self.ready.wait(5)
+        if self.cancelled:
+            raise CancelledError()
         return "日本語の問題","模範解答"
 
 
 class TestUI(unittest.TestCase):
+    def finish_grading(self,app):
+        pending=[f for f,_ in app.session_state["grades"].values()]
+        if pending:
+            self.assertFalse(wait(pending,timeout=5).not_done)
+            app.run()
+
+    def test_batch_and_background_grading(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
+            app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
+            app.query_params={"scope":["1.1.1"]}
+            app.run()
+            quantity=app.selectbox(key="quantity-1.1.1")
+            self.assertEqual(quantity.value,1)
+            self.assertEqual(quantity.options,["1","2","3","4","5"])
+            quantity.select(5).run()
+            gate=Event()
+            result={"score":80,"scores":{},"feedback":"ok","example_answer":"example"}
+            with patch("learning.evaluate",side_effect=lambda *args: gate.wait(5) and result):
+                app.text_area(key="answer-text-sample-0012").set_value("draft")
+                next(b for b in app.button if b.label=="AI による採点").click().run()
+                self.assertTrue(next(b for b in app.button if b.label=="AI による採点").disabled)
+                with patch("jobs.GenerationJob") as mock:
+                    release=Event()
+                    mock.return_value.result.side_effect=lambda: release.wait(5) and ("Q","A")
+                    before=len(Store().questions())
+                    app.button(key="gen-1.1.1").click().run()
+                    batch=app.session_state["generation_job"]
+                    self.assertTrue(app.button(key="gen-1.1.1").disabled)
+                    self.assertTrue(app.selectbox(key="quantity-1.1.1").disabled)
+                    self.follow(app,"履歴")
+                    release.set()
+                    gate.set()
+                    batch.worker.join(5)
+                    self.assertEqual(mock.call_count,5)
+                    self.assertIn("Q",mock.call_args.args[0]["previous"])
+                    self.assertEqual(len(Store().questions()),before+5)
+                    self.finish_grading(app)
+                    self.assertEqual(len(Store().attempts("sample-0012")),1)
+                    self.assertFalse(app.exception)
+                    self.assertFalse(app.text_area)
+
     @staticmethod
     def follow(app,label,scope=None):
         proto=next(item.proto for item in app.get("page_link")
@@ -102,6 +149,7 @@ class TestUI(unittest.TestCase):
             result={"score":74,"scores":{"technical_accuracy":30,"completeness":20,"reasoning":15,"terminology":9},"feedback":"Consider idempotency.","example_answer":"Use SQS FIFO and persistent deduplication."}
             with patch("learning.evaluate",return_value=result):
                 app.button[[b.label for b in app.button].index("AI による採点")].click().run()
+                self.finish_grading(app)
             self.assertFalse(app.exception)
             self.assertTrue(any("74/100" in m.value for m in app.metric))
             self.assertEqual(app.text_area(key="answer-text-sample-0012").value,"")
@@ -140,6 +188,7 @@ class TestUI(unittest.TestCase):
             submit=next(b for b in app.button if b.label=="AI による採点")
             with patch("providers.nano_request",return_value={"choices":[{"message":{"content":"not JSON"}}]}) as req:
                 submit.click().run()
+                self.finish_grading(app)
             self.assertFalse(app.exception)
             self.assertEqual(req.call_count,2)
             self.assertEqual(Store().attempts("sample-0012"),[])
@@ -152,6 +201,7 @@ class TestUI(unittest.TestCase):
             reply={"choices":[{"message":{"content":"Result:\n```json\n"+json.dumps(result)+"\n```"}}]}
             with patch("providers.nano_request",return_value=reply):
                 next(b for b in app.button if b.label=="AI による採点").click().run()
+                self.finish_grading(app)
             self.assertFalse(app.exception)
             self.assertEqual(Store().attempts("sample-0012")[0]["score"],74)
             self.assertEqual(len(Store().attempts("sample-0012")),1)
@@ -165,7 +215,7 @@ class TestUI(unittest.TestCase):
             self.assertEqual(app.dataframe[0].value.iloc[0]["エラーコード"],"missing_json_object")
 
     def test_generation_cancel_and_complete(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}), patch("generation.GenerationJob",FakeJob):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}), patch("jobs.GenerationJob",FakeJob):
             app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
             before=len(Store().questions())
             app.button(key="gen-").click().run()
@@ -178,7 +228,9 @@ class TestUI(unittest.TestCase):
             self.assertEqual(len(Store().questions()),before)
             self.assertFalse(app.button(key="gen-").disabled)
             app.button(key="gen-").click().run()
-            app.session_state["generation_job"].done=True
+            job=app.session_state["generation_job"]
+            job.current.ready.set()
+            job.worker.join(5)
             app.run()
             self.assertFalse(app.exception)
             self.assertEqual(len(Store().questions()),before+1)
@@ -256,6 +308,10 @@ class TestUI(unittest.TestCase):
             app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
             for tab in ("履歴","ブックマーク"):
                 self.follow(app,tab)
+                header=next(x for x in app if x.type=="flex_container" and "qtable-header-" in x.proto.id)
+                self.assertEqual(header.get("markdown")[0].value,"**問題文**")
+                row=next(x for x in app if x.type=="flex_container" and "qtable-row-" in x.proto.id)
+                self.assertTrue(row.get("column")[0].get("page_link"))
                 self.assertEqual([parse_qs(x.query_string)["q"][0] for x in self.history_links(app)],[q,other])
                 self.assertTrue(any(m.value=="2027/01/01 00:30" for m in app.markdown))
                 self.assertTrue(any(m.value=="—" for m in app.markdown))
@@ -313,6 +369,7 @@ class TestUI(unittest.TestCase):
             submit=next(b for b in app.button if b.key and f"answer-{second}-" in b.key)
             with patch("learning.evaluate",return_value=result):
                 submit.click().run()
+                self.finish_grading(app)
             self.assertFalse(app.exception)
             self.assertEqual(Store().attempts(second)[0]["answer"],"Answer to the second question only")
             self.assertEqual(Store().attempts("sample-0012"),[])

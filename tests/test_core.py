@@ -1,0 +1,65 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from store import Store, timestamp
+from syllabus import DOMAINS, SKILLS, skill_ids
+from learning import validate_evaluation, generate, evaluate
+from providers import ProviderError, parse_json
+
+RESULT={"scores":{"technical_accuracy":30,"completeness":20,"reasoning":15,"terminology":9},
+        "feedback":"Explain trade-offs.", "example_answer":"Choose managed storage."}
+
+class TestCore(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.path=Path(self.tmp.name)/"study.json"
+        self.store=Store(self.path)
+    def tearDown(self): self.tmp.cleanup()
+    def test_hierarchy(self):
+        self.assertEqual(len(DOMAINS),5)
+        self.assertEqual(sum(len(d["tasks"]) for d in DOMAINS),21)
+        self.assertEqual(len(SKILLS),115)
+        self.assertEqual(len(skill_ids("1.1")),13)
+        self.assertEqual(sum(d["weight"] for d in DOMAINS),100)
+    def test_bookmarks_and_history(self):
+        q=self.store.add_question("1.1.1","Question","Reference","ChatGPT","test")
+        self.store.bookmark(q,True)
+        self.assertEqual(Store(self.path).questions(bookmarked=True)[0]["id"],q)
+        result=validate_evaluation(RESULT)
+        self.store.add_attempt(q,"my answer",result,"ChatGPT","test")
+        self.assertEqual(self.store.attempts(q)[0]["score"],74)
+        self.assertEqual(self.store.stats("1",34)["mastery"],74)
+        self.store.bookmark(q,False)
+        self.assertEqual(len(self.store.attempts(q)),1)
+        self.store.delete_attempts(q)
+        self.assertEqual(self.store.attempts(q),[])
+        self.assertIsNone(self.store.stats("1")["mastery"])
+        self.assertIsNotNone(self.store.get_question(q))
+    def test_json_and_settings(self):
+        self.store.save_settings({"writer_provider":"NanoGPT","writer_model":"test","secret":"not saved"})
+        self.assertEqual(Store(self.path).settings()["writer_provider"],"NanoGPT")
+        self.assertNotIn("secret",self.store.export())
+        self.assertEqual(json.loads(self.path.read_text())["schema"],1)
+        self.assertEqual(self.path.stat().st_mode&0o777,0o600)
+        self.path.write_text("invalid")
+        with self.assertRaises(ValueError): Store(self.path)
+        self.assertEqual(self.path.read_text(),"invalid")
+    def test_timestamp(self):
+        self.assertEqual(timestamp("2026-12-29T01:12:00+00:00"),"2026/12/29 10:12")
+    def test_invalid_evaluation(self):
+        with self.assertRaises(ProviderError): validate_evaluation({"scores":{}})
+        bad=RESULT|{"scores":RESULT["scores"]|{"technical_accuracy":41}}
+        with self.assertRaises(ProviderError): validate_evaluation(bad)
+    def test_model_contract(self):
+        with patch("learning.ask",return_value={"question":"Q","expected_answer":"A"}) as ask:
+            self.assertEqual(generate(SKILLS["1.1.1"],"ChatGPT","test"),("Q","A"))
+            self.assertEqual(ask.call_args.args[0:2],("ChatGPT","test"))
+        with patch("learning.ask",return_value=RESULT):
+            self.assertEqual(evaluate(self.store.questions()[0],"Answer",SKILLS["1.1.1"],"NanoGPT","model")["score"],74)
+        with self.assertRaises(ProviderError): parse_json("invalid")
+        self.assertEqual(parse_json('{"valid":true}'),{"valid":True})
+
+if __name__=="__main__": unittest.main()

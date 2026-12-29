@@ -4,7 +4,7 @@ AWS 認定ソリューションアーキテクト – プロフェッショナ�
 
 ## Ubuntu での初回起動
 
-Python 3.10 以上（venv を含む）、Git、認証済みの Tailscale が必要です。Tailscale の HTTPS 証明書を有効にしてください。ChatGPT を使う場合は Codex CLI も必要です。
+Python 3.11 以上（venv を含む）、Git、認証済みの Tailscale が必要です。Tailscale の HTTPS 証明書を有効にしてください。ChatGPT を使う場合は Codex CLI も必要です。
 
 ```bash
 mkdir -p ~/yamada_arcana
@@ -30,9 +30,11 @@ bash run.sh 8504 8444
 
 Tailscale のルートは Streamlit 停止後も維持されます。不要になった場合は、8444 番ポートが PrepFox 専用であることを確認してから `sudo tailscale serve --https=8444 off` を実行してください。他のルートは削除しないでください。
 
-## v0.2.0 の機能
+## v0.3.0 の機能
 
-- 日本語の学習画面、ダークテーマ、スクロール量を抑えたレイアウト。
+- 日本語の学習画面、ダークテーマ、スクロール時も固定されるリンク式ナビゲーション。ロゴから学習トップへ戻れます。
+- コンパクトな習熟度パネルとタイトルリンクによる分野・タスク・スキルの移動。公式試験ガイドはページ下部に配置。
+- AWS 公開サンプル問題の構成を参考にした独自の実務シナリオ型の問題文。初級150～270、中級250～420、上級350～600文字程度を目安とし、極端に短い問題や長い問題は保存しません。既存の記述式と AI 採点は維持します。
 - 5 分野、21 タスク、115 スキルの階層と AWS 公式試験ガイドに基づく日本語の要約・出典リンク。
 - 設定で初級・中級・上級を選択。初期値は中級で、新規問題の生成条件に反映します。
 - 選択した学習範囲の新規問題生成と保存済み問題の復習。問題の難易度は生成時に記録します。
@@ -41,7 +43,9 @@ Tailscale のルートは Streamlit 停止後も維持されます。不要に�
 - ブックマーク、解答履歴、YYYY/MM/DD HH:mm（日本標準時）の日時、過去の解答の折りたたみ表示。
 - 習熟度は各問題の最新得点をスキル単位で平均して算出します。学習済みスキル数は別に表示します。いずれも AWS 公式試験の得点ではありません。
 
-既存の学習データは保持します。旧バージョンの標準サンプル問題は、内容が未変更の場合に日本語版へ更新されます。過去に生成した問題や解答・講評は原文のままです。
+既存の学習データは保持します。旧バージョンの標準サンプル問題は、内容が未変更で解答履歴がない場合のみ新しいシナリオ型へ更新されます。過去に生成した問題や解答・講評は原文のままです。
+
+Python 3.10 の旧仮想環境を使用していた場合は、Python 3.11 以上をインストールしてから、停止中に `.venv` を別名に移動し再起動してください。学習データの `.prepfox` は削除しないでください。
 
 ## AI 接続
 
@@ -78,4 +82,4 @@ bash run.sh
 
 ## 出典
 
-[AWS 公式 SAP-C03 試験ガイド](https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-professional-03/solutions-architect-professional-03.html)。学習範囲は公式基準を独自に要約しており、正確な原文はリンク先をご確認ください。AI の説明には誤りが含まれる可能性があるため、サービス仕様は公式資料で確認してください。
+[AWS 公式 SAP-C03 試験ガイド](https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-professional-03/solutions-architect-professional-03.html)。[AWS 公開サンプル問題（SAP-C02、形式の参考のみ）](https://d1.awsstatic.com/training-and-certification/docs-sa-pro/AWS-Certified-Solutions-Architect-Professional_Sample-Questions.pdf)。学習範囲は SAP-C03 の公式基準を独自に要約しており、正確な原文はリンク先をご確認ください。AI の説明には誤りが含まれる可能性があるため、サービス仕様は公式資料で確認してください。

@@ -8,9 +8,10 @@ for value in "$PORT" "$HTTPS_PORT"; do
   [[ "$value" =~ ^[0-9]{1,5}$ ]] && (( 10#$value >= 1 && 10#$value <= 65535 )) || { echo "Invalid port: $value" >&2; exit 2; }
 done
 [[ "$PORT" != "$HTTPS_PORT" ]] || { echo "Use different Streamlit and Tailscale ports." >&2; exit 2; }
-command -v python3 >/dev/null || { echo "Install Python 3.10+." >&2; exit 1; }
-python3 -c 'import sys; assert sys.version_info >= (3,10), "Python 3.10+ required"'
+command -v python3 >/dev/null || { echo "Install Python 3.11+." >&2; exit 1; }
+python3 -c 'import sys; assert sys.version_info >= (3,11), "Python 3.11+ required"'
 if [[ ! -x .venv/bin/python ]]; then python3 -m venv .venv; fi
+.venv/bin/python -c 'import sys; assert sys.version_info >= (3,11), "Move the existing .venv aside, then rerun with Python 3.11+. Preserve .prepfox."'
 hash="$(sha256sum requirements.txt | cut -d' ' -f1)"
 if [[ ! -f .venv/requirements.sha256 ]] || [[ "$(cat .venv/requirements.sha256)" != "$hash" ]]; then
   .venv/bin/python -m pip install -r requirements.txt

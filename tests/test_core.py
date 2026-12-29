@@ -7,6 +7,7 @@ from unittest.mock import patch
 from store import Store, timestamp
 from syllabus import DOMAINS, SKILLS, skill_ids
 from learning import validate_evaluation, generate, evaluate
+from difficulty import QUESTION_LENGTHS
 from providers import ProviderError, parse_json
 
 RESULT={"scores":{"technical_accuracy":30,"completeness":20,"reasoning":15,"terminology":9},
@@ -54,11 +55,12 @@ class TestCore(unittest.TestCase):
         for difficulty in ("easy","normal","hard"):
             self.store.save_settings({"difficulty":difficulty})
             self.assertEqual(Store(self.path).settings()["difficulty"],difficulty)
-            with patch("learning.ask",return_value={"question":"問題","expected_answer":"模範解答"}) as ask:
+            with patch("learning.ask",return_value={"question":"問"*QUESTION_LENGTHS[difficulty][0],"expected_answer":"模範解答"}) as ask:
                 generate(SKILLS["1.1.1"],"ChatGPT","test",difficulty=difficulty)
                 self.assertEqual(ask.call_args.args[3]["difficulty"],difficulty)
                 self.assertTrue(ask.call_args.args[3]["difficulty_criteria"])
                 self.assertIn("日本語",ask.call_args.args[2])
+                self.assertEqual(ask.call_args.args[3]["question_length_target"],list(QUESTION_LENGTHS[difficulty][:2]))
             ident=self.store.add_question("1.1.1","問題","解答","ChatGPT","test",difficulty)
             self.assertEqual(self.store.get_question(ident)["difficulty"],difficulty)
         self.store.save_settings({"difficulty":"unknown"})
@@ -70,13 +72,32 @@ class TestCore(unittest.TestCase):
                 self.assertRegex(item[field],r"[ぁ-んァ-ン一-龯]")
     def test_timestamp(self):
         self.assertEqual(timestamp("2026-12-29T01:12:00+00:00"),"2026/12/29 10:12")
+    def test_question_length_validation(self):
+        with patch("learning.ask",return_value={"question":"短い問題","expected_answer":"A"}):
+            with self.assertRaises(ProviderError):
+                generate(SKILLS["1.1.1"],"ChatGPT","test")
+        for q in self.store.questions():
+            self.assertGreaterEqual(len("".join(q["body"].split())),250)
+            self.assertIn("\n\n",q["body"])
+    def test_sample_upgrade_preserves_attempted_question(self):
+        previous="注文処理アプリケーションでは、顧客ごとのイベント順序を維持しつつ、重複した注文処理を防ぐ必要があります。どの AWS メッセージングサービスと処理方式を選択しますか。理由も説明してください。"
+        answer="顧客ごとにメッセージグループ ID を設定した SQS FIFO を使用する。重複排除期間、コンシューマーの永続的な冪等性、グループ単位の独立した並列処理を説明する。"
+        with self.store.transaction() as data:
+            q=next(q for q in data["questions"] if q["id"]=="sample-0012")
+            q.update(body=previous,expected=answer,bookmarked=True)
+        self.store.add_attempt("sample-0012","test",validate_evaluation(RESULT),"ChatGPT","test")
+        self.assertEqual(Store(self.path).get_question("sample-0012")["body"],previous)
+        self.store.delete_attempts("sample-0012")
+        upgraded=Store(self.path).get_question("sample-0012")
+        self.assertNotEqual(upgraded["body"],previous)
+        self.assertTrue(upgraded["bookmarked"])
     def test_invalid_evaluation(self):
         with self.assertRaises(ProviderError): validate_evaluation({"scores":{}})
         bad=RESULT|{"scores":RESULT["scores"]|{"technical_accuracy":41}}
         with self.assertRaises(ProviderError): validate_evaluation(bad)
     def test_model_contract(self):
-        with patch("learning.ask",return_value={"question":"Q","expected_answer":"A"}) as ask:
-            self.assertEqual(generate(SKILLS["1.1.1"],"ChatGPT","test"),("Q","A"))
+        with patch("learning.ask",return_value={"question":"問"*300,"expected_answer":"A"}) as ask:
+            self.assertEqual(generate(SKILLS["1.1.1"],"ChatGPT","test"),("問"*300,"A"))
             self.assertEqual(ask.call_args.args[0:2],("ChatGPT","test"))
         with patch("learning.ask",return_value=RESULT):
             self.assertEqual(evaluate(self.store.questions()[0],"Answer",SKILLS["1.1.1"],"NanoGPT","model")["score"],74)

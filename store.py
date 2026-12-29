@@ -25,8 +25,8 @@ def in_scope(skill, prefix):
 def initial_data():
     questions = []
     for ident, skill, body, expected in [
-        ("sample-0012", "1.1.1", "注文処理アプリケーションでは、顧客ごとのイベント順序を維持しつつ、重複した注文処理を防ぐ必要があります。どの AWS メッセージングサービスと処理方式を選択しますか。理由も説明してください。", "顧客ごとにメッセージグループ ID を設定した SQS FIFO を使用する。重複排除期間、コンシューマーの永続的な冪等性、グループ単位の独立した並列処理を説明する。"),
-        ("sample-0013", "1.1.2", "ウェブアプリケーションは各 EC2 インスタンス内にユーザーセッションを保存しています。スケーリング時にセッションが失われます。セッションを維持できるステートレスな設計を提案してください。", "セッション状態を DynamoDB または ElastiCache に外部化する。有効期限、可用性、水平スケーリングについて説明する。")
+        ("sample-0012", "1.1.1", "あるオンライン小売企業は、注文の作成、変更、取消イベントを非同期に処理するシステムを AWS 上で運用しています。セール時には通常の約10倍のイベントが発生し、現在は複数のワーカーで処理するため、同じ顧客の注文変更と取消が逆順に処理されることがあります。ワーカーが処理完了の通知を送信する前に停止し、同じ注文の出荷が重複する障害も発生しています。\n\n企業は顧客ごとの順序を維持し、顧客間では処理を並列化したいと考えています。ワーカーの一時停止時にもイベントを失わず、重複出荷を防止する必要があります。メッセージング基盤の運用負荷は最小限に抑えます。どの AWS サービスと処理方式を組み合わせるべきですか。選択理由と障害時の動作も説明してください。", "Amazon SQS FIFO キューを使用し、顧客 ID を MessageGroupId に設定してグループ単位の順序を維持する。複数のグループは並行処理できる。イベント固有 ID を MessageDeduplicationId に使用し、5 分間の送信重複排除を活用する。受信側では処理済みイベント ID を耐久性のあるストアに保存し、条件付き書き込み等で冪等性を確保する。出荷処理にも同じ冪等性キーを渡すなど、外部副作用の二重実行を防ぐ。可視性タイムアウトを処理時間に合わせ、成功後にのみメッセージを削除する。失敗時の再配信と DLQ の運用（順序への影響も含む）を説明する。標準キューは順序保証がないため要件に適さない。"),
+        ("sample-0013", "1.1.2", "ある旅行予約会社は、Application Load Balancer の背後に複数のアベイラビリティーゾーンにまたがる Amazon EC2 Auto Scaling グループを配置しています。アプリケーションは認証済みユーザーの検索条件や予約途中の状態を各インスタンスのローカルメモリに保存しており、セッション固定を有効にしています。繁忙期には負荷が急増し、スケールインやインスタンス障害が発生すると予約途中の情報が失われ、ユーザーが操作をやり直す必要があります。\n\n会社は既存アプリケーションの変更を最小限にし、任意のインスタンスで同じセッションを継続できるようにしたいと考えています。期限切れのセッションは自動的に削除し、単一インスタンスの障害で予約が中断されないようにします。運用工数を抑えるにはどのような設計を採用すべきですか。理由と障害時の動作を説明してください。", "セッション ID をクライアント側 Cookie で安全に管理し、状態をマネージドな外部ストアに保存する。Amazon DynamoDB を使う場合はセッション ID をパーティションキーにし、TTL 属性とアプリケーション側の有効期限検証を組み合わせる（TTL による物理削除は即時ではない）。必要な読み取り整合性と同時更新制御を選択する。ALB のスティッキーセッションを不要にし、任意の EC2 インスタンスで読み書きできるようにする。最小限の変更で実現できる低遅延の代替として、Multi-AZ 構成の ElastiCache とキー TTL を検討できるが、フェイルオーバー時のデータ損失許容度を確認する。")
     ]:
         questions.append(dict(id=ident,skill=skill,body=body,expected=expected,provider="Sample",model="Original practice",created=now(),bookmarked=False,difficulty=DEFAULT_DIFFICULTY))
     return {"schema":1,"questions":questions,"attempts":[],"settings":DEFAULTS.copy()}
@@ -47,9 +47,14 @@ class Store:
             "sample-0012": ("An order-processing application needs to preserve event order per customer while preventing duplicate fulfillment. Which AWS messaging and processing patterns would you select, and why?", "SQS FIFO with message group IDs per customer; discuss deduplication windows, durable consumer idempotency and independent groups."),
             "sample-0013": ("A web application stores user sessions in individual EC2 instances. Users lose sessions during scaling. Propose a stateless design that retains session information.", "Move session state to DynamoDB or ElastiCache; describe expiry, availability and horizontal scaling."),
         }
+        previous_japanese={
+            "sample-0012": ('注文処理アプリケーションでは、顧客ごとのイベント順序を維持しつつ、重複した注文処理を防ぐ必要があります。どの AWS メッセージングサービスと処理方式を選択しますか。理由も説明してください。', '顧客ごとにメッセージグループ ID を設定した SQS FIFO を使用する。重複排除期間、コンシューマーの永続的な冪等性、グループ単位の独立した並列処理を説明する。'),
+            "sample-0013": ('ウェブアプリケーションは各 EC2 インスタンス内にユーザーセッションを保存しています。スケーリング時にセッションが失われます。セッションを維持できるステートレスな設計を提案してください。', 'セッション状態を DynamoDB または ElastiCache に外部化する。有効期限、可用性、水平スケーリングについて説明する。'),
+        }
+        attempted={a["question_id"] for a in data["attempts"]}
         localized={q["id"]:q for q in initial_data()["questions"]}
         for q in data["questions"]:
-            if q.get("provider")=="Sample" and old.get(q.get("id"))==(q.get("body"),q.get("expected")):
+            if q.get("provider")=="Sample" and q["id"] not in attempted and (q.get("body"),q.get("expected")) in (old.get(q["id"]),previous_japanese.get(q["id"])):
                 replacement=localized[q["id"]]
                 q.update(body=replacement["body"],expected=replacement["expected"],difficulty=DEFAULT_DIFFICULTY)
 

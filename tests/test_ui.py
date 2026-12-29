@@ -210,10 +210,59 @@ class TestUI(unittest.TestCase):
             self.follow(app,"Logs")
             self.assertTrue(any(h.value=="Logs" for h in app.header))
             self.assertEqual(len(app.dataframe[0].value),6)
+            self.assertEqual(set(app.dataframe[0].value["問題#"]),{"#1"})
             app.selectbox(key="logs-status").select("error").run()
             self.assertFalse(app.exception)
             self.assertEqual(len(app.dataframe[0].value),1)
             self.assertEqual(app.dataframe[0].value.iloc[0]["エラーコード"],"missing_json_object")
+
+    def test_history_refreshes_two_new_questions_and_matches_logs(self):
+        from learning import generate
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
+            store=Store()
+            for i in range(20):
+                ident=store.add_question("1.1.2",str(i),"A","ChatGPT","test")
+                store.add_attempt(ident,"answer",{"score":80},"ChatGPT","test")
+            with store.transaction() as data:
+                for item in data["questions"]+data["attempts"]:
+                    item["created"]="2020-01-01T00:00:00+00:00"
+            app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
+            app.query_params={"scope":["1.1.1"]}
+            app.run()
+            app.selectbox(key="quantity-1.1.1").select(2).run()
+            gates=[Event(),Event()]
+            first_saved=Event()
+            def request(payload,scope):
+                gate=gates.pop(0)
+                if not gates:
+                    first_saved.set()
+                class Worker:
+                    def result(self):
+                        assert gate.wait(30)
+                        return generate(**payload)
+                return Worker()
+            first,second=gates
+            with patch("jobs.GenerationJob",side_effect=request), patch("learning.ask",
+                    return_value={"question":"問"*300,"expected_answer":"A"}):
+                app.button(key="gen-1.1.1").click().run()
+                batch=app.session_state["generation_job"]
+                self.follow(app,"履歴")
+                first.set()
+                self.assertTrue(first_saved.wait(5))
+                app._run(fragment_id=app.button(key="cancel-generation")._fragment_id)
+                self.assertEqual(parse_qs(self.history_links(app)[0].query_string)["q"],[batch.saved[0][1]])
+                second.set()
+                batch.worker.join(5)
+                self.assertEqual(len(batch.saved),2,batch.errors)
+                app._run(fragment_id=app.button(key="cancel-generation")._fragment_id)
+                self.assertFalse(app.exception)
+                ids=[parse_qs(x.query_string)["q"][0] for x in self.history_links(app)]
+                self.assertEqual(ids[:2],[ident for _,ident in reversed(batch.saved)])
+                self.assertEqual(len(ids),20)
+            self.follow(app,"Logs")
+            logs=app.dataframe[0].value
+            self.assertEqual(list(logs["問題#"]),["#3","#3","#2","#2"])
+            self.assertTrue(all(value.startswith("1.1.1 · ") for value in logs["スキル"]))
 
     def test_batch_completion_keeps_study_draft(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}), patch("jobs.GenerationJob") as mock:
@@ -331,6 +380,8 @@ class TestUI(unittest.TestCase):
             for i in range(3):
                 store.add_attempt(q,f"Answer {i}",result,"ChatGPT","test")
             with store.transaction() as data:
+                for item in data["questions"]:
+                    item["created"]="2026-12-01T00:00:00+00:00"
                 for attempt,created in zip(data["attempts"],["2026-12-15T11:00:00+00:00",
                          "2026-12-31T15:00:00+00:00","2026-12-31T15:30:00+00:00"]):
                     attempt["created"]=created

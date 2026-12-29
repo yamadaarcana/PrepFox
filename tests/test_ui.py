@@ -6,6 +6,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs
 from streamlit.testing.v1 import AppTest
 from store import Store
+from syllabus import SKILLS
 
 
 class FakeJob:
@@ -48,32 +49,30 @@ class TestUI(unittest.TestCase):
             self.assertTrue(any(x.proto.label=="分野 1" for x in app.get("page_link")))
             self.follow(app,"1.1.1 ·")
             self.assertEqual(app.button(key="gen-1.1.1").disabled,False)
-            self.assertTrue(any(x.proto.page=="answer" and x.proto.label.startswith("スキル 1.1.1 · 問題 #1") for x in app.get("page_link")))
-            self.follow(app,"スキル 1.1.1 · 問題 #1")
-            self.assertFalse(any(b.key and b.key.startswith(("gen-","practice-")) for b in app.button))
+            self.assertEqual(len(app.text_area),1)
+            self.assertTrue(any("スキル 1.1.1 · 問題 #1" in h.value for h in app.subheader))
+            self.assertFalse(any(x.proto.page=="answer" for x in app.get("page_link")))
             app.button(key="bookmark-sample-0012").click().run()
             self.assertFalse(app.exception)
             self.follow(app,"ブックマーク")
             self.assertFalse(app.button)
-            bookmarked=[x.proto for x in app.get("page_link") if x.proto.page=="answer"]
+            bookmarked=[x.proto for x in app.get("page_link") if x.proto.label.startswith("スキル 1.1.1 · 問題 #1")]
             self.assertEqual(len(bookmarked),1)
+            self.assertEqual(bookmarked[0].page,"")
             self.assertEqual(parse_qs(bookmarked[0].query_string)["q"],["sample-0012"])
             self.follow(app,"スキル 1.1.1 · 問題 #1")
-            self.assertTrue(any(h.value=="回答" for h in app.header))
-            app.text_area[0].set_value("Use a FIFO queue with customer message groups.")
+            self.assertTrue(any(h.value.startswith("スキル 1.1.1:") for h in app.header))
+            app.text_area(key="answer-text-sample-0012").set_value("Use a FIFO queue with customer message groups.")
             result={"score":74,"scores":{"technical_accuracy":30,"completeness":20,"reasoning":15,"terminology":9},"feedback":"Consider idempotency.","example_answer":"Use SQS FIFO and persistent deduplication."}
             with patch("learning.evaluate",return_value=result):
                 app.button[[b.label for b in app.button].index("AI による採点")].click().run()
             self.assertFalse(app.exception)
             self.assertTrue(any("74/100" in m.value for m in app.metric))
-            self.follow(app,"スキル 1.1.1","1.1.1")
             self.assertTrue(any("Use a FIFO queue with customer message groups." in m.value for m in app.markdown))
             self.assertTrue(any('<progress value="1" max="1"' in m.value for m in app.markdown))
-            self.follow(app,"スキル 1.1.1 · 問題 #1")
-            self.assertTrue(any("74/100" in m.value for m in app.metric))
             app.button(key="bookmark-sample-0012").click().run()
             self.follow(app,"ブックマーク")
-            self.assertFalse(any(x.proto.page=="answer" for x in app.get("page_link")))
+            self.assertFalse(any(x.proto.label.startswith("スキル 1.1.1 · 問題 #1") for x in app.get("page_link")))
             self.follow(app,"設定")
             app.text_input(key="nano_input").set_value("test-session-only").run()
             app.radio(key="difficulty").set_value("hard").run()
@@ -106,7 +105,9 @@ class TestUI(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertEqual(len(Store().questions()),before+1)
             self.assertTrue(any("日本語の問題" in m.value for m in app.markdown))
-            self.assertTrue(any(h.value=="回答" for h in app.header))
+            self.assertTrue(any(h.value.startswith("スキル ") for h in app.header))
+            self.assertTrue(app.query_params["scope"] in SKILLS)
+            self.assertTrue(app.text_area)
 
     def test_history_order_and_selection(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
@@ -122,21 +123,30 @@ class TestUI(unittest.TestCase):
             self.assertEqual(proto.DESCRIPTOR.fields_by_name["filter_mode"].enum_type.values_by_number[proto.filter_mode].name,"FILTER_MODE_NONE")
             self.assertTrue(app.selectbox[0].options[0].startswith("2026/12/28 10:10 · スキル 1.1.2 · 問題 #1"))
             self.assertTrue(app.selectbox[0].options[1].startswith("2026/12/27 10:10 · スキル 1.1.1 · 問題 #1"))
+            history_hash=app._page_hash
             app.selectbox[0].select("sample-0012").run()
             self.assertFalse(app.exception)
-            self.assertEqual(app.query_params["q"],"sample-0012")
-            self.assertEqual(app.query_params["scope"],"1.1.1")
-            self.assertTrue(any(h.value=="回答" for h in app.header))
-            self.assertTrue(any("スキル 1.1.1 · 問題 #1" in h.value for h in app.subheader))
+            self.assertEqual(app._page_hash,history_hash)
+            self.assertEqual(app.query_params,{})
+            self.assertFalse(app.text_area)
+            self.assertTrue(any("あるオンライン小売企業" in m.value for m in app.markdown))
+            preview=next(x.proto for x in app.get("page_link") if x.proto.label.startswith("スキル 1.1.1 · 問題 #1"))
+            self.assertEqual(preview.page,"")
+            self.assertEqual(parse_qs(preview.query_string),{"scope":["1.1.1"],"q":["sample-0012"]})
+            self.follow(app,"スキル 1.1.1 · 問題 #1")
+            self.assertTrue(any(h.value.startswith("スキル 1.1.1:") for h in app.header))
+            self.assertTrue(app.text_area)
             self.follow(app,"履歴")
             self.assertIsNone(app.selectbox[0].value)
             app.selectbox[0].select("sample-0013").run()
             self.assertFalse(app.exception)
-            self.assertEqual(app.query_params["q"],"sample-0013")
-            self.assertEqual(app.query_params["scope"],"1.1.2")
-            self.assertTrue(any(h.value=="回答" for h in app.header))
+            self.assertFalse(app.text_area)
+            self.assertTrue(any("ある旅行予約会社" in m.value for m in app.markdown))
+            self.follow(app,"スキル 1.1.2 · 問題 #1")
+            self.assertTrue(any(h.value.startswith("スキル 1.1.2:") for h in app.header))
+            self.assertTrue(app.text_area)
 
-    def test_legacy_history_url_and_multiple_skill_questions(self):
+    def test_multiple_skill_questions_and_legacy_links(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
             store=Store()
             second=store.add_question("1.1.1","第二の問題","模範解答","ChatGPT","test")
@@ -144,16 +154,36 @@ class TestUI(unittest.TestCase):
             self.follow(app,"1 ·")
             self.follow(app,"1.1 ·")
             self.follow(app,"1.1.1 ·")
-            links=[x.proto for x in app.get("page_link") if x.proto.page=="answer"]
-            self.assertEqual(len(links),2)
-            self.assertTrue(any("問題 #2" in x.label and parse_qs(x.query_string)["q"]==[second] for x in links))
+            self.assertEqual(len(app.text_area),2)
+            self.assertEqual({a.key for a in app.text_area},{"answer-text-sample-0012",f"answer-text-{second}"})
+            self.assertTrue(any("問題 #2" in h.value for h in app.subheader))
             self.follow(app,"履歴")
             app.query_params={"scope":["1.1.1"],"q":[second]}
             app.run()
             self.assertFalse(app.exception)
-            self.assertTrue(any(h.value=="回答" for h in app.header))
-            self.assertTrue(any("スキル 1.1.1 · 問題 #2" in h.value for h in app.subheader))
-            self.assertEqual(app.query_params["q"],second)
+            self.assertEqual(app.selectbox[0].value,second)
+            self.assertFalse(app.text_area)
+            self.follow(app,"スキル 1.1.1 · 問題 #2")
+            self.assertEqual(len(app.text_area),2)
+            self.assertEqual(app.text_area[0].key,f"answer-text-{second}")
+            app.text_area(key=f"answer-text-{second}").set_value("Answer to the second question only")
+            result={"score":80,"scores":{"technical_accuracy":32,"completeness":24,"reasoning":16,"terminology":8},"feedback":"Good.","example_answer":"Example."}
+            submit=next(b for b in app.button if b.key and f"answer-{second}-" in b.key)
+            with patch("learning.evaluate",return_value=result):
+                submit.click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(Store().attempts(second)[0]["answer"],"Answer to the second question only")
+            self.assertEqual(Store().attempts("sample-0012"),[])
+            self.assertTrue(any("80/100" in m.value for m in app.metric))
+            # Old /answer URL redirects to the study skill without rendering
+            # any standalone answer page.
+            from streamlit.util import calc_hash
+            app._page_hash=calc_hash("answer")
+            app.query_params={"scope":["1.1.1"],"q":["sample-0012"]}
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any(h.value.startswith("スキル 1.1.1:") for h in app.header))
+            self.assertEqual(app.text_area[0].key,"answer-text-sample-0012")
 
 
 if __name__=="__main__": unittest.main()

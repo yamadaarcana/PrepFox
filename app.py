@@ -38,8 +38,8 @@ st.markdown("""<style>
 .st-key-breadcrumbs [data-testid="stPageLink-NavLink"] p {font-size:.76rem; color:#F39A56; font-weight:500;}
 .st-key-breadcrumbs [data-testid="stMarkdownContainer"] p {font-size:.76rem; color:#A7B0BF;}
 .st-key-bookmark_list [data-testid="stPageLink-NavLink"] {padding:.15rem 0; background:transparent !important;}
-.st-key-bookmark_list [data-testid="stPageLink-NavLink"] span, .st-key-skill_question_list [data-testid="stPageLink-NavLink"] span {white-space:normal; display:block;}
-.st-key-bookmark_list [data-testid="stPageLink-NavLink"] p, .st-key-skill_question_list [data-testid="stPageLink-NavLink"] p {font-size:.95rem; color:#F39A56;}
+.st-key-bookmark_list [data-testid="stPageLink-NavLink"] span, .st-key-history_preview [data-testid="stPageLink-NavLink"] span {white-space:normal; display:block;}
+.st-key-bookmark_list [data-testid="stPageLink-NavLink"] p, .st-key-history_preview [data-testid="stPageLink-NavLink"] p {font-size:.95rem; color:#F39A56;}
 @media (max-width: 640px) {.prepfox-row-stats {justify-content:flex-start;}}
 
 h1 {font-size: 1.55rem !important; padding: .1rem 0 !important;}
@@ -111,7 +111,7 @@ def stats_html(prefix, pane=False):
     else:
         st.markdown(f'<div class="prepfox-stats prepfox-row-stats">{items}</div>',unsafe_allow_html=True)
 
-def breadcrumb(prefix, number=None):
+def breadcrumb(prefix):
     if not prefix:
         return
     parts=prefix.split(".")
@@ -121,13 +121,10 @@ def breadcrumb(prefix, number=None):
             ident=".".join(parts[:i])
             st.markdown("/")
             crumb=f"{label} {ident}"
-            if i<len(parts) or number is not None:
+            if i<len(parts):
                 link("Study",crumb,ident)
             else:
                 st.markdown(crumb)
-        if number is not None:
-            st.markdown("/")
-            st.markdown(f"問題 #{number}")
 
 def create_question(prefix):
     ids=skill_ids(prefix)
@@ -176,7 +173,7 @@ def generation_status():
         s.generation_notice=("error",str(exc) if isinstance(exc,ProviderError) else "問題の生成または保存に失敗しました。")
     else:
         if page==pages["Study"] and scope==job.scope:
-            go("Answer",job.skill_id,ident)
+            go("Study",job.skill_id,ident)
         s.generation_notice=("success","問題を生成しました。",job.skill_id,ident)
     st.rerun()
 
@@ -232,24 +229,18 @@ def question_label(q):
 
 def skill_questions(prefix):
     questions=store.questions(prefix)
-    st.subheader("問題一覧")
     if not questions:
         st.caption("このスキルにはまだ保存済みの問題がありません。")
         return
+    # A history/bookmark link may identify one question. Show it first while
+    # retaining the entire skill's questions, forms, and prior answers here.
+    if question_id:
+        questions.sort(key=lambda q:q["id"]!=question_id)
     with st.container(key="skill_question_list"):
-        for q in questions:
-            attempts=store.attempts(q["id"])
-            with st.container(border=True):
-                link("Answer",question_title(q),prefix,q["id"],width="stretch")
-                if not attempts:
-                    st.caption(f'{timestamp(q["created"])} JST · 未回答')
-                    continue
-                latest=attempts[0]
-                st.caption(f'回答数 {len(attempts)} · 最新得点 {latest["score"]}/100 · {timestamp(latest["created"])} JST')
-                with st.expander(f'回答履歴（{len(attempts)}件）'):
-                    for i,a in enumerate(attempts):
-                        st.caption(f'回答 #{len(attempts)-i} · {timestamp(a["created"])} JST · {a["score"]}/100')
-                        st.write(a["answer"])
+        for i,q in enumerate(questions):
+            if i:
+                st.divider()
+            render_question(q)
 
 def render_attempt(attempt, number, older=False):
     with st.container(border=True):
@@ -283,26 +274,27 @@ def questions_page():
         return
     ids=[q["id"] for q in available]
     lookup={q["id"]:q for q in available}
-    # Old history URLs with a selected question remain valid.
-    if question_id in lookup:
-        q=lookup[question_id]
-        go("Answer",q["skill"],q["id"])
-    selected=st.selectbox("問題一覧",ids,index=None,placeholder="問題を選択",
-                          format_func=lambda i:question_label(lookup[i]),
+    selected=st.selectbox("問題一覧",ids,index=ids.index(question_id) if question_id in ids else None,
+                          placeholder="問題を選択",format_func=lambda i:question_label(lookup[i]),
                           key=f"history-select-{prefix}",filter_mode=None)
-    if selected is not None:
-        q=lookup[selected]
-        go("Answer",q["skill"],q["id"])
-
-def answer_page():
-    q=store.get_question(question_id)
-    if q is None:
-        st.warning("問題が見つかりません。")
-        link("Questions","履歴")
+    if selected is None:
         return
-    breadcrumb(q["skill"],q["number"])
-    st.header("回答")
-    render_question(q)
+    q=lookup[selected]
+    attempts=store.attempts(q["id"])
+    with st.container(border=True,key="history_preview"):
+        link("Study",question_title(q),q["skill"],q["id"],width="stretch")
+        st.caption(f'{timestamp(q["created"])} JST · {SKILLS[q["skill"]]["title"]} · 難易度：{difficulty_label(q.get("difficulty"))}')
+        st.write(q["body"])
+        if attempts:
+            latest=attempts[0]
+            st.caption(f'回答数 {len(attempts)} · 最新得点 {latest["score"]}/100 · {timestamp(latest["created"])} JST')
+        else:
+            st.caption("未回答")
+
+def legacy_answer_redirect():
+    # Old /answer links still work, but there is no separate answering UI.
+    q=store.get_question(question_id) if question_id else None
+    go("Study",q["skill"] if q else scope,q["id"] if q else None)
 
 def render_question(q):
     skill=SKILLS[q["skill"]]
@@ -316,8 +308,11 @@ def render_question(q):
         st.write(q["body"])
         st.caption("生成元：サンプル問題" if q["provider"]=="Sample" else f'生成モデル：{q["provider"]} / {q["model"]}')
         with st.form(f'answer-{q["id"]}',clear_on_submit=False):
-            answer=st.text_area("解答",height=132,max_chars=20000,placeholder="設計とその理由を説明してください。")
+            answer=st.text_area("解答",height=132,max_chars=20000,placeholder="設計とその理由を説明してください。",key=f'answer-text-{q["id"]}')
             submit=st.form_submit_button("AI による採点",type="primary",use_container_width=True)
+        notice_key=f'graded-{q["id"]}'
+        if notice_key in s:
+            st.success(f"解答を保存しました。得点：{s.pop(notice_key)}/100.")
         if submit:
             if not answer.strip(): st.warning("解答を入力してください。")
             else:
@@ -326,7 +321,8 @@ def render_question(q):
                     with st.spinner(f"{model} で採点中…"):
                         result=evaluate(q,answer,skill,provider,model,key_from(s.nano_key))
                         store.add_attempt(q["id"],answer,result,provider,model)
-                    st.success(f'解答を保存しました。得点：{result["score"]}/100.')
+                    s[notice_key]=result["score"]
+                    st.rerun()
                 except (ProviderError,OSError,ValueError) as exc: st.error(str(exc) if isinstance(exc,ProviderError) else "処理に失敗しました。保存領域と設定を確認してください。")
     st.subheader("解答履歴")
     attempts=store.attempts(q["id"])
@@ -351,7 +347,7 @@ def bookmarks_page():
         st.info("ブックマークした問題をここから復習できます。")
     with st.container(key="bookmark_list"):
         for q in questions:
-            link("Answer",question_title(q),q["skill"],q["id"],width="stretch")
+            link("Study",question_title(q),q["skill"],q["id"],width="stretch")
 
 def settings_page():
     st.header("設定")
@@ -393,7 +389,7 @@ def settings_page():
 pages={
     "Study":st.Page(study,title="学習",default=True),
     "Questions":st.Page(questions_page,title="履歴",url_path="questions"),
-    "Answer":st.Page(answer_page,title="回答",url_path="answer"),
+    "LegacyAnswer":st.Page(legacy_answer_redirect,title="回答",url_path="answer",visibility="hidden"),
     "Bookmarks":st.Page(bookmarks_page,title="ブックマーク",url_path="bookmarks"),
     "Settings":st.Page(settings_page,title="設定",url_path="settings"),
 }
@@ -405,14 +401,14 @@ with st.container(key="top_nav"):
         st.markdown(f'<div class="prepfox-exam">{escape(EXAM_TITLE)}</div>',unsafe_allow_html=True)
     with st.container(horizontal=True,gap="medium",vertical_alignment="center"):
         for name,label in (("Study","学習"),("Questions","履歴"),("Bookmarks",f"ブックマーク ({bookmark_count})"),("Settings","設定")):
-            link(name,f"**{label}**" if page==pages[name] or (name=="Questions" and page==pages["Answer"]) else label)
+            link(name,f"**{label}**" if page==pages[name] else label)
 if "generation_job" in s:
     generation_status()
 if "generation_notice" in s:
     notice=s.pop("generation_notice")
     getattr(st,notice[0])(notice[1])
     if len(notice)>2:
-        link("Answer","回答",notice[2],notice[3])
+        link("Study","回答",notice[2],notice[3])
 page.run()
 guide=EXAM_URL
 if scope:
@@ -422,4 +418,4 @@ if scope:
         guide=domain["url"] if "." not in scope else next(t for t in domain["tasks"] if t["id"]==scope)["url"]
 st.divider()
 st.markdown(f"[AWS 公式試験ガイド]({guide})")
-st.caption("PrepFox v0.5.0 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")
+st.caption("PrepFox v0.6.0 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")

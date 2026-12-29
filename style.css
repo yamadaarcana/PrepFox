@@ -85,7 +85,7 @@ hr { border-color: var(--pf-border); margin: .6rem 0; }
 [class*="st-key-hierarchy-row-"] { background:var(--pf-panel); border:1px solid var(--pf-border) !important; border-radius:9px; padding:.65rem .85rem !important; transition:border-color 120ms; }
 [class*="st-key-hierarchy-row-"]:hover { border-color:#526074 !important; }
 [class*="st-key-hierarchy-row-"] [data-testid="stVerticalBlock"] { gap:.2rem; }
-/* Native page links inside consistently aligned four-column question tables. */
+/* Native page links inside consistently aligned six-column question tables. */
 .st-key-hierarchy [data-testid="stPageLink-NavLink"],
 [class*="st-key-qtable-row-"] [data-testid="stPageLink-NavLink"] {
   background:transparent !important; padding:0; margin:0; border:none; border-radius:0; width:100%; color:var(--pf-text);
@@ -104,7 +104,7 @@ hr { border-color: var(--pf-border); margin: .6rem 0; }
   overflow-x:auto; max-width:100%; scrollbar-width:thin;
 }
 [class*="st-key-qtable-header-"], [class*="st-key-qtable-row-"] {
-  min-width:710px; padding:.65rem .85rem; border-bottom:1px solid var(--pf-border);
+  min-width:920px; padding:.65rem .85rem; border-bottom:1px solid var(--pf-border);
 }
 [class*="st-key-qtable-header-"] { background:var(--pf-inset); }
 [class*="st-key-qtable-row-"]:hover { background:#ffffff03; }
@@ -116,11 +116,17 @@ hr { border-color: var(--pf-border); margin: .6rem 0; }
 [class*="st-key-qtable-row-"] p {
   font-size:.84rem; line-height:1.55; font-weight:450; overflow-wrap:anywhere; color:var(--pf-text);
 }
-[class*="st-key-qtable-row-"] [data-testid="stColumn"]:nth-child(2) p {
+[class*="st-key-qtable-row-"] [data-testid="stColumn"]:is(:nth-child(2),:nth-child(3)) p {
   font-variant-numeric:tabular-nums; color:var(--pf-muted); white-space:normal; overflow-wrap:normal;
 }
 [class*="st-key-qtable-row-"] [data-testid="stPageLink-NavLink"] p {
-  font-size:.86rem; line-height:1.55; font-weight:500; color:inherit; white-space:normal;
+  font-size:1.35rem; font-weight:600; color:var(--pf-accent);
+}
+[class*="st-key-qtable-row-"] [data-testid="stPageLink-NavLink"] {
+  min-height:44px; justify-content:center;
+}
+[class*="st-key-qtable-row-"] [data-testid="stText"] {
+  font-family:inherit; font-size:.84rem; line-height:1.55; overflow-wrap:anywhere; white-space:normal;
 }
 .st-key-history_pagination { margin:.2rem 0 .35rem; }
 

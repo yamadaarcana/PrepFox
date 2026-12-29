@@ -39,9 +39,9 @@ class TestUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
             app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
             self.assertFalse(app.exception)
-            nav={x.proto.label:x.proto for x in app.get("page_link")[:6]}
+            nav={x.proto.label:x.proto for x in app.get("page_link")[:7]}
             for label,icon in (("学習","menu_book"),("履歴","history"),
-                               ("ブックマーク (0)","bookmark_border"),("Logs","receipt_long"),("設定","settings")):
+                               ("ブックマーク (0)","bookmark_border"),("活動履歴","calendar_month"),("Logs","receipt_long"),("設定","settings")):
                 self.assertEqual(nav[label].icon,f":material/{icon}:")
             self.assertEqual(app.button(key="gen-").proto.icon,":material/auto_awesome:")
             self.assertTrue(any(".st-key-top_nav" in m.value and "--pf-font" in m.value
@@ -56,7 +56,7 @@ class TestUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
             app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
             self.assertFalse(app.exception)
-            self.assertEqual(len(app.get("page_link")),11)
+            self.assertEqual(len(app.get("page_link")),12)
             self.assertFalse(any("保存済み問題を練習" in b.label for b in app.button))
             self.assertTrue(any('問題数' in m.value and '回答数' in m.value and '平均点' in m.value and '学習済みスキル' in m.value and '<progress value="0" max="115"' in m.value for m in app.markdown))
             self.follow(app,"1 ·")
@@ -91,11 +91,12 @@ class TestUI(unittest.TestCase):
             self.assertTrue(any(x.type=="flex_container" and x.proto.id.endswith("-bookmark-on-sample-0012") for x in app))
             self.follow(app,"ブックマーク")
             self.assertFalse(app.button)
-            bookmarked=[x.proto for x in app.get("page_link") if x.proto.label.startswith("スキル 1.1.1 · 問題 #1")]
+            bookmarked=self.history_links(app)
             self.assertEqual(len(bookmarked),1)
             self.assertEqual(bookmarked[0].page,"")
             self.assertEqual(parse_qs(bookmarked[0].query_string)["q"],["sample-0012"])
-            self.follow(app,"スキル 1.1.1 · 問題 #1")
+            self.assertTrue(any(m.value=="—" for m in app.markdown))
+            self.follow(app,bookmarked[0].label)
             self.assertTrue(any(h.value.startswith("スキル 1.1.1:") for h in app.header))
             app.text_area(key="answer-text-sample-0012").set_value("Use a FIFO queue with customer message groups.")
             result={"score":74,"scores":{"technical_accuracy":30,"completeness":20,"reasoning":15,"terminology":9},"feedback":"Consider idempotency.","example_answer":"Use SQS FIFO and persistent deduplication."}
@@ -111,7 +112,7 @@ class TestUI(unittest.TestCase):
             self.assertIn("回答数<b>1</b>",panel)
             app.button(key="bookmark-sample-0012").click().run()
             self.follow(app,"ブックマーク")
-            self.assertFalse(any(x.proto.label.startswith("スキル 1.1.1 · 問題 #1") for x in app.get("page_link")))
+            self.assertFalse(self.history_links(app))
             self.follow(app,"設定")
             app.text_input(key="nano_input").set_value("test-session-only").run()
             app.radio(key="difficulty").set_value("hard").run()
@@ -207,7 +208,10 @@ class TestUI(unittest.TestCase):
             first=self.history_links(app)
             self.assertEqual(len(first),20)
             self.assertEqual([parse_qs(x.query_string)["q"][0] for x in first],expected[:20])
-            self.assertTrue(first[0].label.startswith("2026/12/28 10:24 · スキル 1.1.1"))
+            self.assertEqual(first[0].label,"Scenario 22")
+            self.assertTrue(all(any(m.value==f"**{header}**" for m in app.markdown)
+                                for header in ("回答日時","スキル","問題#","問題文")))
+            self.assertTrue(any(m.value=="—" for m in app.markdown))
             self.assertTrue(app.button(key="history-prev").disabled)
             self.assertFalse(app.button(key="history-next").disabled)
             app.button(key="history-next").click().run()
@@ -233,6 +237,52 @@ class TestUI(unittest.TestCase):
             app.run()
             self.assertEqual(len(self.history_links(app)),4)
             self.assertTrue(app.button(key="history-next").disabled)
+
+    def test_answer_tables_and_activity_calendar(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
+            store=Store()
+            q="sample-0012"
+            other="sample-0013"
+            store.bookmark(q,True)
+            store.bookmark(other,True)
+            result={"score":80,"scores":{"technical_accuracy":32,"completeness":24,"reasoning":16,"terminology":8},
+                    "feedback":"Good.","example_answer":"Example."}
+            for i in range(3):
+                store.add_attempt(q,f"Answer {i}",result,"ChatGPT","test")
+            with store.transaction() as data:
+                for attempt,created in zip(data["attempts"],["2026-12-15T11:00:00+00:00",
+                         "2026-12-31T15:00:00+00:00","2026-12-31T15:30:00+00:00"]):
+                    attempt["created"]=created
+            app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
+            for tab in ("履歴","ブックマーク"):
+                self.follow(app,tab)
+                self.assertEqual([parse_qs(x.query_string)["q"][0] for x in self.history_links(app)],[q,other])
+                self.assertTrue(any(m.value=="2027/01/01 00:30" for m in app.markdown))
+                self.assertTrue(any(m.value=="—" for m in app.markdown))
+                self.assertTrue(any(m.value==f'1.1.1 · {SKILLS["1.1.1"]["title"]}' for m in app.markdown))
+                self.assertTrue(any(m.value=="#1" for m in app.markdown))
+            self.follow(app,"活動履歴")
+            app.query_params={"month":["2027-01"]}
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any(h.value=="2027年1月" for h in app.subheader))
+            table=next(m.value for m in app.markdown if m.value.startswith('<table class="prepfox-activity-calendar"'))
+            self.assertIn('data-date="2027-01-01"',table)
+            self.assertIn('2027-01-01：回答 2 件',table)
+            self.assertIn('2027-01-02：回答 0 件',table)
+            self.assertTrue(any("月間回答数：2 件" in c.value for c in app.caption))
+            app.button(key="activity-prev").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.query_params.get("month"),"2026-12")
+            self.assertTrue(any(h.value=="2026年12月" for h in app.subheader))
+            table=next(m.value for m in app.markdown if m.value.startswith('<table class="prepfox-activity-calendar"'))
+            self.assertIn('2026-12-15：回答 1 件',table)
+            self.assertTrue(any("月間回答数：1 件" in c.value for c in app.caption))
+            app.button(key="activity-next").click().run()
+            self.assertTrue(any(h.value=="2027年1月" for h in app.subheader))
+            app.button(key="activity-next").click().run()
+            self.assertTrue(any(h.value=="2027年2月" for h in app.subheader))
+            self.assertTrue(any("月間回答数：0 件" in c.value for c in app.caption))
 
     def test_multiple_skill_questions_and_legacy_links(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
@@ -318,8 +368,9 @@ class TestUI(unittest.TestCase):
             self.assertEqual(len(app.text_area),1)
             self.assertEqual(app.text_area[0].key,f"answer-text-{other}")
             self.follow(app,"履歴")
-            self.assertFalse(any("スキル 1.1.1 · 問題 #1" in x.label for x in self.history_links(app)))
-            self.assertTrue(any("スキル 1.1.1 · 問題 #2" in x.label for x in self.history_links(app)))
+            ids=[parse_qs(x.query_string)["q"][0] for x in self.history_links(app)]
+            self.assertNotIn(target,ids)
+            self.assertIn(other,ids)
             # Deletion is available even before the first answer.
             app.query_params={}
             self.follow(app,"学習")

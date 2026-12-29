@@ -4,11 +4,14 @@ import json
 import os
 import tempfile
 import uuid
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from difficulty import DEFAULT_DIFFICULTY, normalize_difficulty
+
+JST = ZoneInfo("Asia/Tokyo")
 
 DEFAULTS = {"writer_provider": "ChatGPT", "writer_model": "gpt-6.2-sol",
             "evaluator_provider": "ChatGPT", "evaluator_model": "gpt-6.2-sol", "difficulty": DEFAULT_DIFFICULTY}
@@ -17,7 +20,7 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 def timestamp(value):
-    return datetime.fromisoformat(value).astimezone(ZoneInfo("Asia/Tokyo")).strftime("%Y/%m/%d %H:%M")
+    return datetime.fromisoformat(value).astimezone(JST).strftime("%Y/%m/%d %H:%M")
 
 def in_scope(skill, prefix):
     return not prefix or skill == prefix or skill.startswith(prefix+".")
@@ -109,6 +112,34 @@ class Store:
     def questions(self, prefix="", bookmarked=False):
         with self.transaction(False) as d:
             return sorted([q for q in d["questions"] if in_scope(q["skill"],prefix) and (not bookmarked or q["bookmarked"])],key=lambda q:(datetime.fromisoformat(q["created"]),q["id"]),reverse=True)
+
+    def question_rows(self, prefix="", bookmarked=False):
+        """One row per question, with its latest saved answer timestamp."""
+        with self.transaction(False) as d:
+            latest={}
+            for attempt in d["attempts"]:
+                ident=attempt["question_id"]
+                created=attempt["created"]
+                when=datetime.fromisoformat(created)
+                if ident not in latest or when>latest[ident][0]:
+                    latest[ident]=(when,created)
+            rows=[dict(q,answered_at=latest[q["id"]][1] if q["id"] in latest else None)
+                  for q in d["questions"] if in_scope(q["skill"],prefix) and
+                  (not bookmarked or q["bookmarked"])]
+            # Answered questions first by last answer; preserve newest-first
+            # creation order for questions that have not been answered yet.
+            return sorted(rows,key=lambda q:(q["answered_at"] is not None,
+                         datetime.fromisoformat(q["answered_at"] or q["created"]),q["id"]),reverse=True)
+
+    def daily_answer_counts(self, year, month):
+        """Count saved answer attempts (including repeat answers) by JST day."""
+        counts=Counter()
+        with self.transaction(False) as d:
+            for attempt in d["attempts"]:
+                day=datetime.fromisoformat(attempt["created"]).astimezone(JST).date()
+                if day.year==year and day.month==month:
+                    counts[day.day]+=1
+        return dict(counts)
 
     def get_question(self, ident):
         with self.transaction(False) as d: return next((q for q in d["questions"] if q["id"]==ident),None)

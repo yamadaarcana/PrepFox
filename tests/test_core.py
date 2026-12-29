@@ -43,6 +43,31 @@ class TestCore(unittest.TestCase):
         self.assertEqual(self.store.attempts(q),[])
         self.assertIsNone(self.store.stats("1")["mastery"])
         self.assertIsNotNone(self.store.get_question(q))
+    def test_question_rows_and_jst_daily_counts(self):
+        q1="sample-0012"
+        q2="sample-0013"
+        q3=self.store.add_question("1.1.1","Unanswered","A","ChatGPT","test")
+        self.store.bookmark(q2,True)
+        self.store.bookmark(q3,True)
+        result=validate_evaluation(RESULT)
+        for q in (q1,q2,q1,q1):
+            self.store.add_attempt(q,"Answer",result,"ChatGPT","test")
+        with self.store.transaction() as data:
+            for attempt,created in zip(data["attempts"],["2026-12-31T14:59:00+00:00",
+                        "2027-01-02T15:01:00+00:00","2026-12-31T15:00:00+00:00","2026-12-31T15:01:00+00:00"]):
+                attempt["created"]=created
+        rows=self.store.question_rows()
+        self.assertEqual([q["id"] for q in rows],[q2,q1,q3])
+        self.assertEqual(timestamp(rows[0]["answered_at"]),"2027/01/03 00:01")
+        self.assertIsNone(rows[-1]["answered_at"])
+        self.assertEqual([q["id"] for q in self.store.question_rows(bookmarked=True)],[q2,q3])
+        self.assertEqual([q["id"] for q in self.store.question_rows("1.1.1")],[q1,q3])
+        self.assertEqual(self.store.daily_answer_counts(2026,12),{31:1})
+        self.assertEqual(self.store.daily_answer_counts(2027,1),{1:2,3:1})
+        self.assertEqual(self.store.daily_answer_counts(2027,2),{})
+        self.store.delete_question(q1)
+        self.assertEqual(self.store.daily_answer_counts(2027,1),{3:1})
+
     def test_delete_question_removes_its_attempts_and_bookmark_only(self):
         target=self.store.add_question("1.1.1","Delete this question","A","ChatGPT","test")
         other="sample-0012"

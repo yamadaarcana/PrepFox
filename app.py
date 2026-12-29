@@ -1,6 +1,8 @@
 """PrepFox Streamlit dashboard."""
+import calendar
 import json
 import random
+from datetime import date, datetime
 from html import escape
 from pathlib import Path
 import streamlit as st
@@ -10,7 +12,7 @@ from diagnostics import log_event, read_logs
 from concurrent.futures import CancelledError
 from difficulty import DIFFICULTIES, difficulty_label
 from providers import CODEX_MODELS, NANO_MODELS, PROVIDERS, ProviderError, catalog, key_from
-from store import Store, timestamp
+from store import Store, timestamp, JST
 from syllabus import DOMAINS, SKILLS, EXAM_URL, skill_ids
 
 st.set_page_config(page_title="PrepFox", page_icon="🦊", layout="wide")
@@ -169,14 +171,30 @@ def study():
 def question_number(q):
     return f'スキル {q["skill"]} · 問題 #{q["number"]}'
 
-def question_title(q):
-    # Short title from the scenario; persisted IDs and answer records stay unchanged.
+def question_preview(q):
+    # Keep tables compact; the complete question is on the linked skill page.
     body=" ".join(q["body"].split())
-    short=body if len(body)<=60 else body[:60]+"…"
-    return f'{question_number(q)} · {short}'
+    return body if len(body)<=120 else body[:120]+"…"
 
-def question_label(q):
-    return f'{timestamp(q["created"])} · {question_title(q)}'
+
+def question_table(rows, name):
+    widths=[1.85,2.35,.75,5.05]
+    with st.container(key=f"qtable-{name}"):
+        with st.container(key=f"qtable-header-{name}"):
+            for column,label in zip(st.columns(widths,gap="small",wrap=False),
+                                    ("回答日時","スキル","問題#","問題文")):
+                column.markdown(f"**{label}**")
+        for q in rows:
+            with st.container(key=f'qtable-row-{q["id"]}'):
+                a,b,c,d=st.columns(widths,gap="small",vertical_alignment="center",wrap=False)
+                a.markdown(timestamp(q["answered_at"]) if q["answered_at"] else "—")
+                skill=SKILLS[q["skill"]]
+                b.markdown(f'{q["skill"]} · {skill["title"]}')
+                c.markdown(f'#{q["number"]}')
+                with d:
+                    link("Study",question_preview(q),q["skill"],q["id"],width="stretch",
+                         icon=":material/arrow_forward:",icon_position="right")
+
 
 def skill_questions(prefix):
     questions=store.questions(prefix)
@@ -216,7 +234,7 @@ def questions_page():
     prefix=scope
     if prefix:
         breadcrumb(prefix)
-    available=store.questions(prefix)
+    available=store.question_rows(prefix)
     if not available:
         st.info("この範囲に保存済みの問題はありません。")
         link("Study","学習",prefix)
@@ -248,10 +266,7 @@ def questions_page():
             if st.button("次へ",key="history-next",icon=":material/chevron_right:",
                          disabled=current_page==total_pages):
                 change_page(current_page+1)
-    with st.container(key="history_list"):
-        for q in available[start:end]:
-            link("Study",question_label(q),q["skill"],q["id"],width="stretch",
-                 icon=":material/arrow_forward:",icon_position="right")
+    question_table(available[start:end],"history")
 
 
 def legacy_answer_redirect():
@@ -328,12 +343,56 @@ def render_question(q):
 
 def bookmarks_page():
     st.header("ブックマーク",anchor=False)
-    questions=store.questions(bookmarked=True)
+    questions=store.question_rows(bookmarked=True)
     if not questions:
         st.info("ブックマークした問題をここから復習できます。")
-    with st.container(key="bookmark_list"):
-        for q in questions:
-            link("Study",question_title(q),q["skill"],q["id"],width="stretch",icon=":material/arrow_forward:",icon_position="right")
+        return
+    question_table(questions,"bookmarks")
+
+
+def activity_page():
+    st.header("活動履歴",anchor=False)
+    today=datetime.now(JST).date()
+    try:
+        selected=date.fromisoformat(st.query_params.get("month",today.strftime("%Y-%m"))+"-01")
+    except ValueError:
+        selected=today.replace(day=1)
+
+    def change_month(delta):
+        index=(selected.year-1)*12+selected.month-1+delta
+        year,month=divmod(index,12)
+        st.query_params["month"]=f"{year+1:04d}-{month+1:02d}"
+        st.rerun()
+
+    counts=store.daily_answer_counts(selected.year,selected.month)
+    month_title=f"{selected.year}年{selected.month}月"
+    with st.container(horizontal=True,vertical_alignment="center",gap="small",key="activity_month_nav"):
+        if st.button("‹",key="activity-prev",help="前月",disabled=selected==date.min):
+            change_month(-1)
+        st.subheader(month_title,anchor=False,width="content")
+        if st.button("›",key="activity-next",help="翌月",disabled=selected==date(9999,12,1)):
+            change_month(1)
+    st.caption(f"月間回答数：{sum(counts.values())} 件　·　学習日数：{len(counts)} 日（JST）")
+    weekdays=("日","月","火","水","木","金","土")
+    header="".join(f'<th scope="col">{day}</th>' for day in weekdays)
+    weeks=[]
+    for week in calendar.Calendar(firstweekday=6).monthdayscalendar(selected.year,selected.month):
+        cells=[]
+        for day in week:
+            if day==0:
+                cells.append('<td class="activity-empty"></td>')
+                continue
+            count=counts.get(day,0)
+            cell_date=selected.replace(day=day)
+            classes="activity-day"+(" activity-answered" if count else "")+(" activity-today" if cell_date==today else "")
+            label=f"{cell_date.isoformat()}：回答 {count} 件"
+            cells.append(f'<td class="{classes}" aria-label="{label}" data-date="{cell_date.isoformat()}">'
+                         f'<div class="activity-day-number">{day}</div>'
+                         f'<div class="activity-count">{count}</div></td>')
+        weeks.append("<tr>"+"".join(cells)+"</tr>")
+    st.markdown(f'<table class="prepfox-activity-calendar" aria-label="{month_title}の回答数">'
+                f'<thead><tr>{header}</tr></thead><tbody>{"".join(weeks)}</tbody></table>',unsafe_allow_html=True)
+
 
 def logs_page():
     st.header("Logs",anchor=False)
@@ -415,6 +474,7 @@ pages={
     "Questions":st.Page(questions_page,title="履歴",url_path="questions"),
     "LegacyAnswer":st.Page(legacy_answer_redirect,title="回答",url_path="answer",visibility="hidden"),
     "Bookmarks":st.Page(bookmarks_page,title="ブックマーク",url_path="bookmarks"),
+    "Activity":st.Page(activity_page,title="活動履歴",url_path="activity"),
     "Logs":st.Page(logs_page,title="Logs",url_path="logs"),
     "Settings":st.Page(settings_page,title="設定",url_path="settings"),
 }
@@ -427,7 +487,7 @@ with st.container(key="top_nav"):
     with st.container(horizontal=True,gap="small",vertical_alignment="center",key="nav_links"):
         for name,label,icon in (("Study","学習","menu_book"),("Questions","履歴","history"),
                                 ("Bookmarks",f"ブックマーク ({bookmark_count})","bookmark_border"),
-                                ("Logs","Logs","receipt_long"),("Settings","設定","settings")):
+                                ("Activity","活動履歴","calendar_month"),("Logs","Logs","receipt_long"),("Settings","設定","settings")):
             active=page==pages[name]
             with st.container(width="content",key=f'nav-{"active" if active else "idle"}-{name}'):
                 link(name,label,icon=f":material/{icon}:")
@@ -447,4 +507,4 @@ if scope:
         guide=domain["url"] if "." not in scope else next(t for t in domain["tasks"] if t["id"]==scope)["url"]
 st.markdown('<hr class="prepfox-footer-rule">',unsafe_allow_html=True)
 st.markdown(f"[:material/open_in_new: AWS 公式試験ガイド]({guide})")
-st.caption("PrepFox v0.9.2 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")
+st.caption("PrepFox v0.9.3 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")

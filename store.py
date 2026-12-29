@@ -126,8 +126,11 @@ class Store:
             rows=[dict(q,answered_at=latest[q["id"]][1] if q["id"] in latest else None)
                   for q in d["questions"] if in_scope(q["skill"],prefix) and
                   (not bookmarked or q["bookmarked"])]
-            # Answered questions first by last answer; preserve newest-first
-            # creation order for questions that have not been answered yet.
+            # History interleaves new questions and answers. For events in the
+            # same second, prefer the most recently appended question.
+            if not bookmarked:
+                return sorted(reversed(rows),key=lambda q:datetime.fromisoformat(
+                    q["answered_at"] or q["created"]),reverse=True)
             return sorted(rows,key=lambda q:(q["answered_at"] is not None,
                          datetime.fromisoformat(q["answered_at"] or q["created"]),q["id"]),reverse=True)
 
@@ -144,9 +147,11 @@ class Store:
     def get_question(self, ident):
         with self.transaction(False) as d: return next((q for q in d["questions"] if q["id"]==ident),None)
 
-    def add_question(self, skill, body, expected, provider, model, difficulty=DEFAULT_DIFFICULTY):
-        ident=uuid.uuid4().hex
+    def add_question(self, skill, body, expected, provider, model, difficulty=DEFAULT_DIFFICULTY, *, ident=None):
+        ident=ident or uuid.uuid4().hex
         with self.transaction() as d:
+            if any(q["id"]==ident for q in d["questions"]):
+                raise ValueError("Duplicate question ID")
             highest_existing=max((q["number"] for q in d["questions"] if q["skill"]==skill),default=0)
             highest_deleted=d.get("deleted_number_max",{}).get(skill,0)
             number=max(highest_existing,highest_deleted)+1

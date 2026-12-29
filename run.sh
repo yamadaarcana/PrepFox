@@ -3,7 +3,7 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 PORT="${1:-8504}"
-HTTPS_PORT="${2:-8444}"
+HTTPS_PORT="${2:-8500}"
 for value in "$PORT" "$HTTPS_PORT"; do
   [[ "$value" =~ ^[0-9]{1,5}$ ]] && (( 10#$value >= 1 && 10#$value <= 65535 )) || { echo "Invalid port: $value" >&2; exit 2; }
 done

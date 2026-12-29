@@ -79,6 +79,9 @@ def breadcrumb(prefix):
 
 grades=s.setdefault("grades",{})
 
+# Refresh only the controls during batches. Rebuilding the question list
+# while someone is typing can shift their form down the page.
+@st.fragment(run_every=1 if "generation_job" in s and s.generation_job.total>1 else None)
 def question_actions(prefix):
     busy="generation_job" in s
     with st.container(horizontal=True,wrap=False,vertical_alignment="bottom",gap="small"):
@@ -104,6 +107,9 @@ def background_status():
         st.caption(f"AI 採点中 · {len(grades)} 件")
     job=s.get("generation_job")
     if not job:
+        if "batch_status" in s:
+            level,message=s.batch_status
+            getattr(st,level)(message)
         return
     if job.worker.is_alive():
         with st.container(horizontal=True,vertical_alignment="center"):
@@ -121,6 +127,11 @@ def background_status():
         if job.total==1 and page==pages["Study"] and scope==job.scope and scope not in SKILLS:
             go("Study",*job.saved[0])
         notice=("success",f"問題を {len(job.saved)} 件生成しました。")
+    if job.total>1:
+        # Stay inside this fragment, even on cancellation or partial failure.
+        s.batch_status=notice
+        getattr(st,notice[0])(notice[1])
+        return
     s.generation_notice=(*notice,list(job.saved))
     st.rerun()
 
@@ -163,7 +174,7 @@ def study():
             for skill in task["skills"]: hierarchy_row(skill)
 
 def question_number(q):
-    return f'スキル {q["skill"]} · 問題 #{q["number"]}'
+    return f'スキル {q["skill"]} · #{q["number"]}'
 
 def question_preview(q):
     # Keep tables compact; the complete question is on the linked skill page.
@@ -172,22 +183,24 @@ def question_preview(q):
 
 
 def question_table(rows, name):
-    widths=[5.05,1.85,2.35,.75]
+    widths=[.6,1.6,1.6,2.1,.75,4]
     with st.container(key=f"qtable-{name}"):
         with st.container(key=f"qtable-header-{name}"):
             for column,label in zip(st.columns(widths,gap="small",wrap=False),
-                                    ("問題文","回答日時","スキル","問題#")):
+                                    ("#","回答日時","作成日時","スキル","問題#","問題文")):
                 column.markdown(f"**{label}**")
         for q in rows:
             with st.container(key=f'qtable-row-{q["id"]}'):
-                preview,date_col,skill_col,number_col=st.columns(widths,gap="small",vertical_alignment="center",wrap=False)
-                date_col.markdown(timestamp(q["answered_at"]) if q["answered_at"] else "—")
-                skill=SKILLS[q["skill"]]
-                skill_col.markdown(f'{q["skill"]} · {skill["title"]}')
-                number_col.markdown(f'#{q["number"]}')
-                with preview:
-                    link("Study",question_preview(q),q["skill"],q["id"],width="stretch",
-                         icon=":material/arrow_forward:",icon_position="left")
+                arrow,answered,created,skill_col,number,preview=st.columns(
+                    widths,gap="small",vertical_alignment="center",wrap=False)
+                with arrow:
+                    link("Study","→",q["skill"],q["id"],width="stretch",
+                         help=f'{q["skill"]} · #{q["number"]} を開く')
+                answered.markdown(timestamp(q["answered_at"]) if q["answered_at"] else "—")
+                created.markdown(timestamp(q["created"]))
+                skill_col.markdown(f'{q["skill"]} · {SKILLS[q["skill"]]["title"]}')
+                number.markdown(f'#{q["number"]}')
+                preview.text(question_preview(q))
 
 
 def skill_questions(prefix):
@@ -483,6 +496,8 @@ with st.container(key="top_nav"):
             active=page==pages[name]
             with st.container(width="content",key=f'nav-{"active" if active else "idle"}-{name}'):
                 link(name,label,icon=f":material/{icon}:")
+# Clear the completed batch message on the next user-initiated page render.
+s.pop("batch_status",None)
 if "generation_job" in s or grades:
     background_status()
 if "generation_notice" in s:

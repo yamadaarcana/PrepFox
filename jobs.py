@@ -1,6 +1,7 @@
 """Background work uses snapshots of inputs and the locked JSON store, never Streamlit."""
 import random
 import threading
+import uuid
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 
 import learning
@@ -57,7 +58,9 @@ class Batch:
                         counts[q["skill"]] += 1
                 minimum = min(counts.values())
                 skill = random.choice([i for i,n in counts.items() if n == minimum])
-                payload = dict(skill=SKILLS[skill], provider=prefs["writer_provider"], model=self.model,
+                # Correlate generation logs without reserving a per-skill number
+                # until the question is saved under the store lock.
+                payload = dict(question_id=uuid.uuid4().hex, skill=SKILLS[skill], provider=prefs["writer_provider"], model=self.model,
                                key=key, difficulty=prefs["difficulty"],
                                previous=[q["body"] for q in existing if q["skill"] == skill][:10])
                 with self.lock:
@@ -69,7 +72,7 @@ class Batch:
                     if self.cancelled:
                         return
                     ident = store.add_question(skill, body, reference, payload["provider"],
-                                               self.model, payload["difficulty"])
+                                               self.model, payload["difficulty"], ident=payload["question_id"])
                     self.saved.append((skill, ident))
             except CancelledError:
                 return

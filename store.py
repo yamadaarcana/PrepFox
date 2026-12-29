@@ -28,7 +28,7 @@ def initial_data():
         ("sample-0012", "1.1.1", "あるオンライン小売企業は、注文の作成、変更、取消イベントを非同期に処理するシステムを AWS 上で運用しています。セール時には通常の約10倍のイベントが発生し、現在は複数のワーカーで処理するため、同じ顧客の注文変更と取消が逆順に処理されることがあります。ワーカーが処理完了の通知を送信する前に停止し、同じ注文の出荷が重複する障害も発生しています。\n\n企業は顧客ごとの順序を維持し、顧客間では処理を並列化したいと考えています。ワーカーの一時停止時にもイベントを失わず、重複出荷を防止する必要があります。メッセージング基盤の運用負荷は最小限に抑えます。どの AWS サービスと処理方式を組み合わせるべきですか。選択理由と障害時の動作も説明してください。", "Amazon SQS FIFO キューを使用し、顧客 ID を MessageGroupId に設定してグループ単位の順序を維持する。複数のグループは並行処理できる。イベント固有 ID を MessageDeduplicationId に使用し、5 分間の送信重複排除を活用する。受信側では処理済みイベント ID を耐久性のあるストアに保存し、条件付き書き込み等で冪等性を確保する。出荷処理にも同じ冪等性キーを渡すなど、外部副作用の二重実行を防ぐ。可視性タイムアウトを処理時間に合わせ、成功後にのみメッセージを削除する。失敗時の再配信と DLQ の運用（順序への影響も含む）を説明する。標準キューは順序保証がないため要件に適さない。"),
         ("sample-0013", "1.1.2", "ある旅行予約会社は、Application Load Balancer の背後に複数のアベイラビリティーゾーンにまたがる Amazon EC2 Auto Scaling グループを配置しています。アプリケーションは認証済みユーザーの検索条件や予約途中の状態を各インスタンスのローカルメモリに保存しており、セッション固定を有効にしています。繁忙期には負荷が急増し、スケールインやインスタンス障害が発生すると予約途中の情報が失われ、ユーザーが操作をやり直す必要があります。\n\n会社は既存アプリケーションの変更を最小限にし、任意のインスタンスで同じセッションを継続できるようにしたいと考えています。期限切れのセッションは自動的に削除し、単一インスタンスの障害で予約が中断されないようにします。運用工数を抑えるにはどのような設計を採用すべきですか。理由と障害時の動作を説明してください。", "セッション ID をクライアント側 Cookie で安全に管理し、状態をマネージドな外部ストアに保存する。Amazon DynamoDB を使う場合はセッション ID をパーティションキーにし、TTL 属性とアプリケーション側の有効期限検証を組み合わせる（TTL による物理削除は即時ではない）。必要な読み取り整合性と同時更新制御を選択する。ALB のスティッキーセッションを不要にし、任意の EC2 インスタンスで読み書きできるようにする。最小限の変更で実現できる低遅延の代替として、Multi-AZ 構成の ElastiCache とキー TTL を検討できるが、フェイルオーバー時のデータ損失許容度を確認する。")
     ]:
-        questions.append(dict(id=ident,skill=skill,body=body,expected=expected,provider="Sample",model="Original practice",created=now(),bookmarked=False,difficulty=DEFAULT_DIFFICULTY))
+        questions.append(dict(id=ident,skill=skill,body=body,expected=expected,provider="Sample",model="Original practice",created=now(),bookmarked=False,difficulty=DEFAULT_DIFFICULTY,number=1))
     return {"schema":1,"questions":questions,"attempts":[],"settings":DEFAULTS.copy()}
 
 class Store:
@@ -40,6 +40,7 @@ class Store:
         # Only initialize if absent; never silently replace corrupt data.
         with self.transaction() as data:
             self._localize_samples(data)
+            self._number_questions(data)
 
     @staticmethod
     def _localize_samples(data):
@@ -57,6 +58,26 @@ class Store:
             if q.get("provider")=="Sample" and q["id"] not in attempted and (q.get("body"),q.get("expected")) in (old.get(q["id"]),previous_japanese.get(q["id"])):
                 replacement=localized[q["id"]]
                 q.update(body=replacement["body"],expected=replacement["expected"],difficulty=DEFAULT_DIFFICULTY)
+
+    @staticmethod
+    def _number_questions(data):
+        """Assign stable, per-skill display numbers without changing IDs or attempts."""
+        used={}
+        missing=[]
+        for q in data["questions"]:
+            numbers=used.setdefault(q["skill"],set())
+            n=q.get("number")
+            if type(n) is int and n>0 and n not in numbers:
+                numbers.add(n)
+            else:
+                missing.append(q)
+        next_number={skill:max(numbers,default=0)+1 for skill,numbers in used.items()}
+        # Existing records are appended in creation order. Preserve that order
+        # for unnumbered legacy records and never renumber a valid saved number.
+        for q in missing:
+            skill=q["skill"]
+            q["number"]=next_number[skill]
+            next_number[skill]+=1
 
     @contextmanager
     def transaction(self, write=True):
@@ -95,7 +116,8 @@ class Store:
     def add_question(self, skill, body, expected, provider, model, difficulty=DEFAULT_DIFFICULTY):
         ident=uuid.uuid4().hex
         with self.transaction() as d:
-            d["questions"].append(dict(id=ident,skill=skill,body=body,expected=expected,provider=provider,model=model,created=now(),bookmarked=False,difficulty=normalize_difficulty(difficulty)))
+            number=max((q["number"] for q in d["questions"] if q["skill"]==skill),default=0)+1
+            d["questions"].append(dict(id=ident,skill=skill,body=body,expected=expected,provider=provider,model=model,created=now(),bookmarked=False,difficulty=normalize_difficulty(difficulty),number=number))
         return ident
 
     def bookmark(self, ident, enabled):

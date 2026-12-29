@@ -49,6 +49,23 @@ class TestCore(unittest.TestCase):
         self.assertEqual(stats["average_score"],80)
         self.assertEqual(stats["covered"],1)
         self.assertIsNone(self.store.stats("2")["average_score"])
+    def test_stable_question_number_migration(self):
+        q1=self.store.add_question("1.1.1","Second question","A","ChatGPT","test")
+        q2=self.store.add_question("1.1.2","Second question","A","ChatGPT","test")
+        self.store.bookmark(q1,True)
+        self.store.add_attempt(q1,"Existing answer",validate_evaluation(RESULT),"ChatGPT","test")
+        with self.store.transaction() as data:
+            for q in data["questions"]:
+                q.pop("number",None)
+        upgraded=Store(self.path)
+        self.assertEqual(upgraded.get_question("sample-0012")["number"],1)
+        self.assertEqual(upgraded.get_question(q1)["number"],2)
+        self.assertEqual(upgraded.get_question(q2)["number"],2)
+        self.assertTrue(upgraded.get_question(q1)["bookmarked"])
+        self.assertEqual(upgraded.attempts(q1)[0]["answer"],"Existing answer")
+        new=upgraded.add_question("1.1.1","Third","A","ChatGPT","test")
+        self.assertEqual(Store(self.path).get_question(new)["number"],3)
+        self.assertEqual(Store(self.path).get_question(q1)["number"],2)
     def test_json_and_settings(self):
         self.store.save_settings({"writer_provider":"NanoGPT","writer_model":"test","secret":"not saved"})
         self.assertEqual(Store(self.path).settings()["writer_provider"],"NanoGPT")

@@ -26,14 +26,20 @@ st.markdown("""<style>
 .prepfox-stats {display:flex; flex-wrap:wrap; align-items:center; gap:.2rem 1.2rem; font-size:.72rem; line-height:1.35; color:#A7B0BF;}
 .prepfox-stats b {color:#E9EDF3; font-size:.77rem; font-weight:600; margin-left:.3rem;}
 .prepfox-stats-pane {border:1px solid #384151; border-radius:.4rem; padding:.35rem .65rem;}
+.prepfox-coverage {display:flex; align-items:center; gap:.65rem; margin-top:.32rem; color:#A7B0BF; font-size:.72rem; line-height:1.35;}
+.prepfox-coverage span {white-space:nowrap;}
+.prepfox-coverage progress {appearance:none; border:0; height:.34rem; flex:1; min-width:0; border-radius:1rem; background:#384151; accent-color:#F39A56; overflow:hidden;}
+.prepfox-coverage progress::-webkit-progress-bar {background:#384151; border-radius:1rem;}
+.prepfox-coverage progress::-webkit-progress-value {background:#F39A56; border-radius:1rem;}
+.prepfox-coverage progress::-moz-progress-bar {background:#F39A56; border-radius:1rem;}
 .prepfox-row-stats {gap:.2rem .65rem; justify-content:flex-end;}
 .prepfox-row-stats span {white-space:nowrap;}
 .st-key-breadcrumbs [data-testid="stPageLink-NavLink"] {background:transparent !important; padding:0; margin:0;}
 .st-key-breadcrumbs [data-testid="stPageLink-NavLink"] p {font-size:.76rem; color:#F39A56; font-weight:500;}
 .st-key-breadcrumbs [data-testid="stMarkdownContainer"] p {font-size:.76rem; color:#A7B0BF;}
 .st-key-bookmark_list [data-testid="stPageLink-NavLink"] {padding:.15rem 0; background:transparent !important;}
-.st-key-bookmark_list [data-testid="stPageLink-NavLink"] span {white-space:normal; display:block;}
-.st-key-bookmark_list [data-testid="stPageLink-NavLink"] p {font-size:.95rem; color:#F39A56;}
+.st-key-bookmark_list [data-testid="stPageLink-NavLink"] span, .st-key-skill_question_list [data-testid="stPageLink-NavLink"] span {white-space:normal; display:block;}
+.st-key-bookmark_list [data-testid="stPageLink-NavLink"] p, .st-key-skill_question_list [data-testid="stPageLink-NavLink"] p {font-size:.95rem; color:#F39A56;}
 @media (max-width: 640px) {.prepfox-row-stats {justify-content:flex-start;}}
 
 h1 {font-size: 1.55rem !important; padding: .1rem 0 !important;}
@@ -97,13 +103,15 @@ def stats_html(prefix, pane=False):
     m=store.stats(prefix,len(skill_ids(prefix)))
     values=[("問題数",str(m["questions"])),("回答数",str(m["attempts"])),
             ("平均点",f'{m["average_score"]:g}' if m["average_score"] is not None else "—")]
-    if pane:
-        values.append(("学習済みスキル",f'{m["covered"]}/{m["total"]}'))
-    cls="prepfox-stats-pane" if pane else "prepfox-row-stats"
     items="".join(f"<span>{label}<b>{escape(value)}</b></span>" for label,value in values)
-    st.markdown(f'<div class="prepfox-stats {cls}">{items}</div>',unsafe_allow_html=True)
+    if pane:
+        covered,total=m["covered"],m["total"]
+        coverage=f'<div class="prepfox-coverage"><span>学習済みスキル　{covered}/{total}</span><progress value="{covered}" max="{max(total,1)}" aria-label="学習済みスキル {covered}/{total}"></progress></div>'
+        st.markdown(f'<div class="prepfox-stats-pane"><div class="prepfox-stats">{items}</div>{coverage}</div>',unsafe_allow_html=True)
+    else:
+        st.markdown(f'<div class="prepfox-stats prepfox-row-stats">{items}</div>',unsafe_allow_html=True)
 
-def breadcrumb(prefix):
+def breadcrumb(prefix, number=None):
     if not prefix:
         return
     parts=prefix.split(".")
@@ -113,10 +121,13 @@ def breadcrumb(prefix):
             ident=".".join(parts[:i])
             st.markdown("/")
             crumb=f"{label} {ident}"
-            if i<len(parts):
+            if i<len(parts) or number is not None:
                 link("Study",crumb,ident)
             else:
                 st.markdown(crumb)
+        if number is not None:
+            st.markdown("/")
+            st.markdown(f"問題 #{number}")
 
 def create_question(prefix):
     ids=skill_ids(prefix)
@@ -190,8 +201,7 @@ def study():
         skill=SKILLS[prefix]
         st.header(f'スキル {prefix}: {skill["title"]}')
         stats_html(prefix,True); question_actions(prefix)
-        if store.questions(prefix):
-            link("Questions","履歴",prefix)
+        skill_questions(prefix)
     elif "." not in prefix:
         domain=next(d for d in DOMAINS if d["id"]==prefix)
         st.header(f'分野 {domain["id"]}: {domain["title"]}')
@@ -208,15 +218,38 @@ def study():
         with st.container(key="hierarchy"):
             for skill in task["skills"]: hierarchy_row(skill)
 
+def question_number(q):
+    return f'スキル {q["skill"]} · 問題 #{q["number"]}'
+
 def question_title(q):
-    # Derive a short, recognizable title from the original question without
-    # revealing the solution or rewriting saved learning data.
+    # Short title from the scenario; persisted IDs and answer records stay unchanged.
     body=" ".join(q["body"].split())
     short=body if len(body)<=60 else body[:60]+"…"
-    return f'{q["skill"]} · {short}'
+    return f'{question_number(q)} · {short}'
 
 def question_label(q):
-    return f'{timestamp(q["created"])} · {question_title(q)} · #{q["id"][-8:]}'
+    return f'{timestamp(q["created"])} · {question_title(q)}'
+
+def skill_questions(prefix):
+    questions=store.questions(prefix)
+    st.subheader("問題一覧")
+    if not questions:
+        st.caption("このスキルにはまだ保存済みの問題がありません。")
+        return
+    with st.container(key="skill_question_list"):
+        for q in questions:
+            attempts=store.attempts(q["id"])
+            with st.container(border=True):
+                link("Answer",question_title(q),prefix,q["id"],width="stretch")
+                if not attempts:
+                    st.caption(f'{timestamp(q["created"])} JST · 未回答')
+                    continue
+                latest=attempts[0]
+                st.caption(f'回答数 {len(attempts)} · 最新得点 {latest["score"]}/100 · {timestamp(latest["created"])} JST')
+                with st.expander(f'回答履歴（{len(attempts)}件）'):
+                    for i,a in enumerate(attempts):
+                        st.caption(f'回答 #{len(attempts)-i} · {timestamp(a["created"])} JST · {a["score"]}/100')
+                        st.write(a["answer"])
 
 def render_attempt(attempt, number, older=False):
     with st.container(border=True):
@@ -240,7 +273,6 @@ def render_attempt(attempt, number, older=False):
                 rubric_details()
 
 def questions_page():
-    st.header("履歴")
     prefix=scope
     if prefix:
         breadcrumb(prefix)
@@ -251,14 +283,16 @@ def questions_page():
         return
     ids=[q["id"] for q in available]
     lookup={q["id"]:q for q in available}
-    current=question_id if question_id in ids else ids[0]
-    selected=st.selectbox("問題一覧",ids,index=ids.index(current),
+    # Old history URLs with a selected question remain valid.
+    if question_id in lookup:
+        q=lookup[question_id]
+        go("Answer",q["skill"],q["id"])
+    selected=st.selectbox("問題一覧",ids,index=None,placeholder="問題を選択",
                           format_func=lambda i:question_label(lookup[i]),
-                          key=f"select-{prefix}-{current}",filter_mode=None)
-    if selected!=current:
-        st.query_params["q"]=selected
-        st.rerun()
-    render_question(lookup[selected])
+                          key=f"history-select-{prefix}",filter_mode=None)
+    if selected is not None:
+        q=lookup[selected]
+        go("Answer",q["skill"],q["id"])
 
 def answer_page():
     q=store.get_question(question_id)
@@ -266,8 +300,8 @@ def answer_page():
         st.warning("問題が見つかりません。")
         link("Questions","履歴")
         return
+    breadcrumb(q["skill"],q["number"])
     st.header("回答")
-    breadcrumb(q["skill"])
     render_question(q)
 
 def render_question(q):
@@ -275,7 +309,7 @@ def render_question(q):
     with st.container(border=True):
         a,b=st.columns([5,2])
         a.subheader(question_title(q))
-        a.caption(f'{timestamp(q["created"])} JST · #{q["id"][-8:]}')
+        a.caption(f'{timestamp(q["created"])} JST')
         a.caption(f'スキル {skill["id"]} · {skill["title"]} · 難易度：{difficulty_label(q.get("difficulty"))}')
         if b.button("★ 保存済み" if q["bookmarked"] else "☆ ブックマーク",key=f'bookmark-{q["id"]}',use_container_width=True):
             store.bookmark(q["id"],not q["bookmarked"]); st.rerun()
@@ -388,4 +422,4 @@ if scope:
         guide=domain["url"] if "." not in scope else next(t for t in domain["tasks"] if t["id"]==scope)["url"]
 st.divider()
 st.markdown(f"[AWS 公式試験ガイド]({guide})")
-st.caption("PrepFox v0.4.0 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")
+st.caption("PrepFox v0.5.0 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")

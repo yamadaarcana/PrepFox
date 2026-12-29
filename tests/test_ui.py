@@ -40,7 +40,7 @@ class TestUI(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertEqual(len(app.get("page_link")),10)
             self.assertFalse(any("保存済み問題を練習" in b.label for b in app.button))
-            self.assertTrue(any('問題数' in m.value and '回答数' in m.value and '平均点' in m.value and '学習済みスキル' in m.value for m in app.markdown))
+            self.assertTrue(any('問題数' in m.value and '回答数' in m.value and '平均点' in m.value and '学習済みスキル' in m.value and '<progress value="0" max="115"' in m.value for m in app.markdown))
             self.follow(app,"1 ·")
             self.assertTrue(any("分野 1:" in h.value for h in app.header))
             self.assertFalse(any(x.proto.label.startswith("←") for x in app.get("page_link")))
@@ -48,10 +48,9 @@ class TestUI(unittest.TestCase):
             self.assertTrue(any(x.proto.label=="分野 1" for x in app.get("page_link")))
             self.follow(app,"1.1.1 ·")
             self.assertEqual(app.button(key="gen-1.1.1").disabled,False)
-            self.follow(app,"履歴","1.1.1")
+            self.assertTrue(any(x.proto.page=="answer" and x.proto.label.startswith("スキル 1.1.1 · 問題 #1") for x in app.get("page_link")))
+            self.follow(app,"スキル 1.1.1 · 問題 #1")
             self.assertFalse(any(b.key and b.key.startswith(("gen-","practice-")) for b in app.button))
-            proto=app.selectbox[0].proto
-            self.assertEqual(proto.DESCRIPTOR.fields_by_name["filter_mode"].enum_type.values_by_number[proto.filter_mode].name,"FILTER_MODE_NONE")
             app.button(key="bookmark-sample-0012").click().run()
             self.assertFalse(app.exception)
             self.follow(app,"ブックマーク")
@@ -59,13 +58,18 @@ class TestUI(unittest.TestCase):
             bookmarked=[x.proto for x in app.get("page_link") if x.proto.page=="answer"]
             self.assertEqual(len(bookmarked),1)
             self.assertEqual(parse_qs(bookmarked[0].query_string)["q"],["sample-0012"])
-            self.follow(app,"1.1.1 ·")
+            self.follow(app,"スキル 1.1.1 · 問題 #1")
             self.assertTrue(any(h.value=="回答" for h in app.header))
             app.text_area[0].set_value("Use a FIFO queue with customer message groups.")
             result={"score":74,"scores":{"technical_accuracy":30,"completeness":20,"reasoning":15,"terminology":9},"feedback":"Consider idempotency.","example_answer":"Use SQS FIFO and persistent deduplication."}
             with patch("learning.evaluate",return_value=result):
                 app.button[[b.label for b in app.button].index("AI による採点")].click().run()
             self.assertFalse(app.exception)
+            self.assertTrue(any("74/100" in m.value for m in app.metric))
+            self.follow(app,"スキル 1.1.1","1.1.1")
+            self.assertTrue(any("Use a FIFO queue with customer message groups." in m.value for m in app.markdown))
+            self.assertTrue(any('<progress value="1" max="1"' in m.value for m in app.markdown))
+            self.follow(app,"スキル 1.1.1 · 問題 #1")
             self.assertTrue(any("74/100" in m.value for m in app.metric))
             app.button(key="bookmark-sample-0012").click().run()
             self.follow(app,"ブックマーク")
@@ -112,11 +116,44 @@ class TestUI(unittest.TestCase):
                 data["questions"][1]["created"]="2026-12-28T01:10:00+00:00"
             app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
             self.follow(app,"履歴")
-            self.assertTrue(app.selectbox[0].options[0].startswith("2026/12/28 10:10"))
-            self.assertTrue(app.selectbox[0].options[1].startswith("2026/12/27 10:10"))
+            self.assertFalse(any(h.value=="履歴" for h in app.header))
+            self.assertIsNone(app.selectbox[0].value)
+            proto=app.selectbox[0].proto
+            self.assertEqual(proto.DESCRIPTOR.fields_by_name["filter_mode"].enum_type.values_by_number[proto.filter_mode].name,"FILTER_MODE_NONE")
+            self.assertTrue(app.selectbox[0].options[0].startswith("2026/12/28 10:10 · スキル 1.1.2 · 問題 #1"))
+            self.assertTrue(app.selectbox[0].options[1].startswith("2026/12/27 10:10 · スキル 1.1.1 · 問題 #1"))
             app.selectbox[0].select("sample-0012").run()
             self.assertFalse(app.exception)
             self.assertEqual(app.query_params["q"],"sample-0012")
+            self.assertEqual(app.query_params["scope"],"1.1.1")
+            self.assertTrue(any(h.value=="回答" for h in app.header))
+            self.assertTrue(any("スキル 1.1.1 · 問題 #1" in h.value for h in app.subheader))
+            self.follow(app,"履歴")
+            self.assertIsNone(app.selectbox[0].value)
+            app.selectbox[0].select("sample-0013").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.query_params["q"],"sample-0013")
+            self.assertEqual(app.query_params["scope"],"1.1.2")
+            self.assertTrue(any(h.value=="回答" for h in app.header))
+
+    def test_legacy_history_url_and_multiple_skill_questions(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
+            store=Store()
+            second=store.add_question("1.1.1","第二の問題","模範解答","ChatGPT","test")
+            app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
+            self.follow(app,"1 ·")
+            self.follow(app,"1.1 ·")
+            self.follow(app,"1.1.1 ·")
+            links=[x.proto for x in app.get("page_link") if x.proto.page=="answer"]
+            self.assertEqual(len(links),2)
+            self.assertTrue(any("問題 #2" in x.label and parse_qs(x.query_string)["q"]==[second] for x in links))
+            self.follow(app,"履歴")
+            app.query_params={"scope":["1.1.1"],"q":[second]}
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any(h.value=="回答" for h in app.header))
+            self.assertTrue(any("スキル 1.1.1 · 問題 #2" in h.value for h in app.subheader))
+            self.assertEqual(app.query_params["q"],second)
 
 
 if __name__=="__main__": unittest.main()

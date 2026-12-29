@@ -35,6 +35,23 @@ class TestUI(unittest.TestCase):
         app.run()
         assert not app.exception,app.exception
 
+    def test_visual_navigation_keeps_native_links_and_icons(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
+            app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
+            self.assertFalse(app.exception)
+            nav={x.proto.label:x.proto for x in app.get("page_link")[:5]}
+            for label,icon in (("学習","menu_book"),("履歴","history"),
+                               ("ブックマーク (0)","bookmark_border"),("設定","settings")):
+                self.assertEqual(nav[label].icon,f":material/{icon}:")
+            self.assertEqual(app.button(key="gen-").proto.icon,":material/auto_awesome:")
+            self.assertTrue(any(".st-key-top_nav" in m.value and "--pf-font" in m.value
+                                for m in app.markdown))
+            self.follow(app,"履歴")
+            self.assertTrue(any(x.type=="flex_container" and x.proto.id.endswith("-nav-active-Questions")
+                                for x in app))
+            self.follow(app,"🦊 PrepFox")
+            self.assertEqual(app.query_params,{})
+
     def test_navigation_bookmark_answer_and_settings(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
             app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()

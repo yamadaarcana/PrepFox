@@ -1,6 +1,7 @@
 """PrepFox Streamlit dashboard."""
 import random
 from html import escape
+from pathlib import Path
 import streamlit as st
 from learning import RUBRIC, RUBRIC_LABELS, evaluate
 from generation import GenerationJob
@@ -11,75 +12,9 @@ from store import Store, timestamp
 from syllabus import DOMAINS, SKILLS, EXAM_URL, skill_ids
 
 st.set_page_config(page_title="PrepFox", page_icon="🦊", layout="wide")
-# Keep the layout dense without removing study information.
-st.markdown("""<style>
-.block-container {max-width: 1100px; padding-top: .8rem; padding-bottom: 1.5rem;}
-[data-testid="stHeader"] {display: none;}
-[data-testid="stVerticalBlock"] {gap: .55rem;}
-[data-testid="stHorizontalBlock"] {gap: .65rem;}
-[data-testid="stMetricValue"] {font-size: 1.23rem;}
-[data-testid="stMetricLabel"], [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p {
-  font-size: .76rem !important; line-height: 1.5;
-}
-[data-testid="stVerticalBlockBorderWrapper"] > div {padding: .6rem .75rem;}
-[data-testid="stProgress"] p {font-size: .76rem !important;}
-.prepfox-stats {display:flex; flex-wrap:wrap; align-items:center; gap:.2rem 1.2rem; font-size:.72rem; line-height:1.35; color:#A7B0BF;}
-.prepfox-stats b {color:#E9EDF3; font-size:.77rem; font-weight:600; margin-left:.3rem;}
-.prepfox-stats-pane {border:1px solid #384151; border-radius:.4rem; padding:.35rem .65rem;}
-.prepfox-coverage {display:flex; align-items:center; gap:.65rem; margin-top:.32rem; color:#A7B0BF; font-size:.72rem; line-height:1.35;}
-.prepfox-coverage span {white-space:nowrap;}
-.prepfox-coverage progress {appearance:none; border:0; height:.34rem; flex:1; min-width:0; border-radius:1rem; background:#384151; accent-color:#F39A56; overflow:hidden;}
-.prepfox-coverage progress::-webkit-progress-bar {background:#384151; border-radius:1rem;}
-.prepfox-coverage progress::-webkit-progress-value {background:#F39A56; border-radius:1rem;}
-.prepfox-coverage progress::-moz-progress-bar {background:#F39A56; border-radius:1rem;}
-.prepfox-row-stats {gap:.2rem .65rem; justify-content:flex-end;}
-.prepfox-row-stats span {white-space:nowrap;}
-.st-key-breadcrumbs [data-testid="stPageLink-NavLink"] {background:transparent !important; padding:0; margin:0;}
-.st-key-breadcrumbs [data-testid="stPageLink-NavLink"] p {font-size:.76rem; color:#F39A56; font-weight:500;}
-.st-key-breadcrumbs [data-testid="stPageLink-NavLink"] span {white-space:normal; display:block;}
-.st-key-breadcrumbs [data-testid="stPageLink-NavLink"]:hover {text-decoration:underline;}
-[class*="st-key-bookmark-on-"] button, [class*="st-key-bookmark-on-"] button span {color:#F39A56 !important;}
-[class*="st-key-bookmark-off-"] button, [class*="st-key-bookmark-off-"] button span {color:#A7B0BF !important;}
-[class*="st-key-bookmark-on-"] button, [class*="st-key-bookmark-off-"] button {min-width:2rem; padding:.15rem .3rem;}
-[class*="st-key-bookmark-on-"] button span[data-testid="stIconMaterial"] {font-variation-settings:"FILL" 1;}
-.st-key-breadcrumbs [data-testid="stMarkdownContainer"] p {font-size:.76rem; color:#A7B0BF;}
-.st-key-bookmark_list [data-testid="stPageLink-NavLink"] {padding:.15rem 0; background:transparent !important;}
-.st-key-bookmark_list [data-testid="stPageLink-NavLink"] span, .st-key-history_preview [data-testid="stPageLink-NavLink"] span {white-space:normal; display:block;}
-.st-key-bookmark_list [data-testid="stPageLink-NavLink"] p, .st-key-history_preview [data-testid="stPageLink-NavLink"] p {font-size:.95rem; color:#F39A56;}
-@media (max-width: 640px) {.prepfox-row-stats {justify-content:flex-start;}}
-
-h1 {font-size: 1.55rem !important; padding: .1rem 0 !important;}
-h2 {font-size: 1.18rem !important; padding: .1rem 0 !important;}
-h3 {font-size: 1.05rem !important; padding: .1rem 0 !important;}
-p {margin-bottom: .35rem !important;}
-[data-testid="stMarkdownContainer"] p:last-child {margin-bottom: 0 !important;}
-/* The keyed block lives inside an element wrapper on Streamlit 1.69. */
-.st-key-top_nav, [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"]:has(> .st-key-top_nav),
-[data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"]:has(> [data-testid="stLayoutWrapper"] > .st-key-top_nav) {
-  position: sticky; top: 0; z-index: 20; background: var(--background-color, #0E1117);
-}
-.st-key-top_nav {padding: .55rem 0 .45rem; border-bottom: 1px solid #384151;}
-.st-key-top_nav [data-testid="stPageLink-NavLink"], .st-key-hierarchy [data-testid="stPageLink-NavLink"] {
-  background: transparent !important; padding: 0; margin: 0; border-radius: 0;
-}
-.st-key-top_nav [data-testid="stPageLink-NavLink"]:hover, .st-key-hierarchy [data-testid="stPageLink-NavLink"]:hover {
-  text-decoration: underline !important;
-}
-.st-key-top_nav [data-testid="stPageLink-NavLink"]:focus-visible, .st-key-hierarchy [data-testid="stPageLink-NavLink"]:focus-visible {
-  outline: 2px solid #F39A56; outline-offset: 3px;
-}
-.st-key-top_nav [data-testid="stPageLink-NavLink"] p {font-size: .9rem; white-space: nowrap;}
-.st-key-brand [data-testid="stPageLink-NavLink"] p {font-size: 1.4rem; font-weight: 700;}
-.prepfox-exam {font-size: .79rem; color: #A7B0BF; line-height: 1.4;}
-.st-key-hierarchy [data-testid="stPageLink-NavLink"] span {white-space: normal; display: block;}
-.st-key-hierarchy [data-testid="stPageLink-NavLink"] p {font-size: .96rem; color: #F39A56; font-weight: 600;}
-.st-key-hierarchy [data-testid="stPageLink-NavLink"] {width: 100%;}
-@media (max-width: 640px) {
-  .block-container {padding: .4rem .8rem 1rem;}
-  [data-testid="stHorizontalBlock"] {gap: .4rem;}
-  .prepfox-exam {font-size: .72rem;}
-}
-</style>""", unsafe_allow_html=True)
+# Keep presentation separate from routing and learning logic.
+st.markdown("<style>" + Path(__file__).with_name("style.css").read_text(encoding="utf-8") + "</style>",
+            unsafe_allow_html=True)
 try:
     store=Store()
 except (OSError, ValueError):
@@ -130,7 +65,7 @@ def breadcrumb(prefix):
         trail.append(task)
     if len(parts)==3:
         trail.append(SKILLS[prefix])
-    with st.container(horizontal=True,gap="small",key="breadcrumbs",vertical_alignment="center",wrap=True):
+    with st.container(horizontal=True,gap=None,key="breadcrumbs",vertical_alignment="center",wrap=True):
         link("Study","学習")
         for i,item in enumerate(trail):
             st.markdown("/",width="content")
@@ -158,7 +93,7 @@ def create_question(prefix):
 
 def question_actions(prefix):
     if st.button(f"問題を生成（{difficulty_label(prefs['difficulty'])}）",key=f"gen-{prefix}",
-                 type="primary",disabled="generation_job" in s):
+                 type="primary",icon=":material/auto_awesome:",disabled="generation_job" in s):
         create_question(prefix)
 
 @st.fragment(run_every=.5)
@@ -169,7 +104,7 @@ def generation_status():
     with st.container(border=True):
         a,b=st.columns([5,1.4],vertical_alignment="center")
         a.caption(f"{job.model} で問題を生成中…")
-        if b.button("生成を停止",key="cancel-generation",use_container_width=True):
+        if b.button("生成を停止",key="cancel-generation",icon=":material/stop_circle:",use_container_width=True):
             job.cancel()
             s.pop("generation_job",None)
             s.generation_notice=("info","問題生成を停止しました。新しい問題は保存されていません。")
@@ -192,11 +127,11 @@ def generation_status():
     st.rerun()
 
 def hierarchy_row(item):
-    with st.container(border=True):
+    with st.container(border=True,key=f'hierarchy-row-{item["id"]}'):
         left,right=st.columns([6,3],vertical_alignment="center")
         with left:
             label=f'{item["id"]} · {item["title"]}'
-            link("Study",label,item["id"],width="stretch")
+            link("Study",label,item["id"],width="stretch",icon=":material/chevron_right:",icon_position="right")
             st.caption(item["description"] + (f'（出題比率 {item["weight"]}%）' if "weight" in item else ""))
         with right:
             stats_html(item["id"])
@@ -210,22 +145,22 @@ def study():
             for d in DOMAINS: hierarchy_row(d)
     elif prefix in SKILLS:
         skill=SKILLS[prefix]
-        st.header(f'スキル {prefix}: {skill["title"]}')
+        st.header(f'スキル {prefix}: {skill["title"]}',anchor=False)
         stats_html(prefix,True); question_actions(prefix)
         skill_questions(prefix)
     elif "." not in prefix:
         domain=next(d for d in DOMAINS if d["id"]==prefix)
-        st.header(f'分野 {domain["id"]}: {domain["title"]}')
+        st.header(f'分野 {domain["id"]}: {domain["title"]}',anchor=False)
         stats_html(prefix,True); question_actions(prefix)
-        st.subheader("タスク")
+        st.subheader("タスク",anchor=False)
         with st.container(key="hierarchy"):
             for task in domain["tasks"]: hierarchy_row(task)
     else:
         domain=next(d for d in DOMAINS if d["id"]==prefix.split(".")[0])
         task=next(t for t in domain["tasks"] if t["id"]==prefix)
-        st.header(f'タスク {task["id"]}: {task["title"]}')
+        st.header(f'タスク {task["id"]}: {task["title"]}',anchor=False)
         stats_html(prefix,True); question_actions(prefix)
-        st.subheader("スキル")
+        st.subheader("スキル",anchor=False)
         with st.container(key="hierarchy"):
             for skill in task["skills"]: hierarchy_row(skill)
 
@@ -255,7 +190,7 @@ def skill_questions(prefix):
             render_question(q)
 
 def render_attempt(attempt, number, older=False):
-    with st.container(border=True):
+    with st.container(border=True,key=f'attempt-pane-{attempt["id"]}'):
         left,right=st.columns([3,1])
         left.markdown(f"**解答 #{number}**")
         left.caption(timestamp(attempt["created"])+" JST")
@@ -272,7 +207,7 @@ def render_attempt(attempt, number, older=False):
         if older:
             rubric_details()
         else:
-            with st.expander("採点内訳・模範解答"):
+            with st.expander("採点内訳・模範解答",icon=":material/analytics:"):
                 rubric_details()
 
 def questions_page():
@@ -294,7 +229,7 @@ def questions_page():
     q=lookup[selected]
     attempts=store.attempts(q["id"])
     with st.container(border=True,key="history_preview"):
-        link("Study",question_title(q),q["skill"],q["id"],width="stretch")
+        link("Study",question_title(q),q["skill"],q["id"],width="stretch",icon=":material/arrow_forward:",icon_position="right")
         st.caption(f'{timestamp(q["created"])} JST · {SKILLS[q["skill"]]["title"]} · 難易度：{difficulty_label(q.get("difficulty"))}')
         st.write(q["body"])
         if attempts:
@@ -311,23 +246,22 @@ def legacy_answer_redirect():
 def render_question(q):
     skill=SKILLS[q["skill"]]
     with st.container(border=True,key=f'question-pane-{q["id"]}'):
-        a,b=st.columns([12,1],vertical_alignment="top")
-        a.subheader(question_title(q))
-        a.caption(f'{timestamp(q["created"])} JST')
-        a.caption(f'スキル {skill["id"]} · {skill["title"]} · 難易度：{difficulty_label(q.get("difficulty"))}')
-        with b:
+        with st.container(horizontal=True,wrap=False,gap="small",key=f'question-heading-{q["id"]}'):
+            with st.container(width="stretch"):
+                st.subheader(question_number(q),anchor=False)
+                st.caption(f'{timestamp(q["created"])} JST · {skill["title"]} · 難易度：{difficulty_label(q.get("difficulty"))}')
             state="on" if q["bookmarked"] else "off"
             icon=":material/bookmark:" if q["bookmarked"] else ":material/bookmark_border:"
             help_text="ブックマークを解除" if q["bookmarked"] else "ブックマークに追加"
-            with st.container(horizontal=True,horizontal_alignment="right",key=f'bookmark-{state}-{q["id"]}'):
+            with st.container(horizontal=True,width="content",horizontal_alignment="right",key=f'bookmark-{state}-{q["id"]}'):
                 if st.button("",icon=icon,help=help_text,type="tertiary",key=f'bookmark-{q["id"]}'):
                     store.bookmark(q["id"],not q["bookmarked"])
                     st.rerun()
         st.write(q["body"])
         st.caption("生成元：サンプル問題" if q["provider"]=="Sample" else f'生成モデル：{q["provider"]} / {q["model"]}')
-        with st.form(f'answer-{q["id"]}',clear_on_submit=False):
+        with st.form(f'answer-{q["id"]}',clear_on_submit=False,border=False):
             answer=st.text_area("解答",height=132,max_chars=20000,placeholder="設計とその理由を説明してください。",key=f'answer-text-{q["id"]}')
-            submit=st.form_submit_button("AI による採点",type="primary",use_container_width=True)
+            submit=st.form_submit_button("AI による採点",type="primary",icon=":material/check_circle:")
         notice_key=f'graded-{q["id"]}'
         if notice_key in s:
             st.success(f"解答を保存しました。得点：{s.pop(notice_key)}/100.")
@@ -342,7 +276,7 @@ def render_question(q):
                     s[notice_key]=result["score"]
                     st.rerun()
                 except (ProviderError,OSError,ValueError) as exc: st.error(str(exc) if isinstance(exc,ProviderError) else "処理に失敗しました。保存領域と設定を確認してください。")
-        st.subheader("解答履歴")
+        st.subheader("解答履歴",anchor=False)
         attempts=store.attempts(q["id"])
         if not attempts: st.caption("解答履歴はありません。最初の解答を入力してください。")
         for i,a in enumerate(attempts):
@@ -351,10 +285,10 @@ def render_question(q):
             else:
                 with st.expander(f'解答 #{number} · {timestamp(a["created"])} · {a["score"]}/100'):
                     render_attempt(a,number,older=True)
-        with st.expander("削除"):
+        with st.expander("削除",key=f'delete-panel-{q["id"]}',icon=":material/delete_outline:"):
             st.warning("この問題とすべての解答・採点結果・ブックマークを削除します。元に戻せません。")
             confirmed=st.checkbox("確認しました",key=f'confirm-{q["id"]}')
-            if st.button("削除",disabled=not confirmed,key=f'delete-{q["id"]}'):
+            if st.button("削除",icon=":material/delete_outline:",disabled=not confirmed,key=f'delete-{q["id"]}'):
                 try:
                     store.delete_question(q["id"])
                 except (OSError,ValueError):
@@ -365,49 +299,49 @@ def render_question(q):
                     st.rerun()
 
 def bookmarks_page():
-    st.header("ブックマーク")
+    st.header("ブックマーク",anchor=False)
     questions=store.questions(bookmarked=True)
     if not questions:
         st.info("ブックマークした問題をここから復習できます。")
     with st.container(key="bookmark_list"):
         for q in questions:
-            link("Study",question_title(q),q["skill"],q["id"],width="stretch")
+            link("Study",question_title(q),q["skill"],q["id"],width="stretch",icon=":material/arrow_forward:",icon_position="right")
 
 def settings_page():
-    st.header("設定")
-    st.subheader("問題の難易度")
+    st.header("設定",anchor=False)
+    st.subheader("問題の難易度",anchor=False)
     selected_difficulty=st.radio("難易度", list(DIFFICULTIES), index=list(DIFFICULTIES).index(prefs["difficulty"]),
                                  format_func=difficulty_label, horizontal=True, key="difficulty")
     st.caption(DIFFICULTIES[selected_difficulty][1])
     st.caption("保存後に生成する新しい問題に適用します。保存済みの問題や採点基準は変更しません。")
     values={"difficulty":selected_difficulty}
-    with st.expander("AI 接続・認証"):
+    with st.expander("AI 接続・認証",icon=":material/key:"):
         st.caption("ChatGPT はサーバー上の Codex CLI を利用します。必要に応じて codex login を実行してください。")
         st.text_input("NanoGPT API キー（セッションのみ）",type="password",key="nano_input",
                       value=s.nano_key,on_change=lambda: setattr(s,"nano_key",s.nano_input))
         if key_from(s.nano_key): st.caption("API キーを利用できます。study.json には保存しません。")
         else: st.caption("環境変数 NANOGPT_API_KEY でも設定できます。")
         for provider,cat_key,col in zip(PROVIDERS,["catalog_chat","catalog_nano"],st.columns(2)):
-            if col.button(f"{provider} モデル一覧を更新",key=f"refresh-{provider}",use_container_width=True):
+            if col.button(f"{provider} モデル一覧を更新",key=f"refresh-{provider}",icon=":material/refresh:",use_container_width=True):
                 try:
                     with st.spinner("モデル一覧を取得中…"): s[cat_key]=catalog(provider,key_from(s.nano_key))
                     st.success(f'{len(s[cat_key])} 件のモデルを取得しました。利用可否はモデルごとに異なります。')
                 except ProviderError as exc: st.error(str(exc))
     for (role,title),col in zip([("writer","問題生成モデル"),("evaluator","採点モデル")],st.columns(2)):
         with col:
-            st.subheader(title)
+            st.subheader(title,anchor=False)
             provider=st.selectbox("AI プロバイダー",PROVIDERS,index=PROVIDERS.index(prefs[f"{role}_provider"]),key=f"{role}-provider")
             models=list(s.catalog_chat if provider=="ChatGPT" else s.catalog_nano)
             default=prefs[f"{role}_model"] if provider==prefs[f"{role}_provider"] else models[0]
             if default not in models: models.insert(0,default)
             model=st.selectbox("モデル",models,index=models.index(default),key=f"{role}-{provider}-model")
             values[f"{role}_provider"]=provider; values[f"{role}_model"]=model
-    if st.button("設定を保存",type="primary",use_container_width=True):
+    if st.button("設定を保存",type="primary",icon=":material/save:"):
         store.save_settings(values); st.success("設定を保存しました。")
-    with st.expander("学習データ"):
+    with st.expander("学習データ",icon=":material/folder:"):
         st.caption("問題、ブックマーク、解答履歴、設定はサーバー上の JSON テキストファイルに保存します。データベースは使用しません。")
         st.caption("保存先：.prepfox/study.json。公開 GitHub リポジトリには学習データや API キーを送信しません。")
-        st.download_button("学習データをエクスポート",data=store.export(),file_name="prepfox-study.json",mime="application/json")
+        st.download_button("学習データをエクスポート",data=store.export(),file_name="prepfox-study.json",mime="application/json",icon=":material/download:")
         st.caption("学習データの GitHub 同期は、専用の非公開保存先を設定するまで無効です。")
 
 pages={
@@ -423,9 +357,13 @@ with st.container(key="top_nav"):
         with st.container(key="brand",width="content"):
             link("Study","🦊 PrepFox")
         st.markdown(f'<div class="prepfox-exam">{escape(EXAM_TITLE)}</div>',unsafe_allow_html=True)
-    with st.container(horizontal=True,gap="medium",vertical_alignment="center"):
-        for name,label in (("Study","学習"),("Questions","履歴"),("Bookmarks",f"ブックマーク ({bookmark_count})"),("Settings","設定")):
-            link(name,f"**{label}**" if page==pages[name] else label)
+    with st.container(horizontal=True,gap="small",vertical_alignment="center",key="nav_links"):
+        for name,label,icon in (("Study","学習","menu_book"),("Questions","履歴","history"),
+                                ("Bookmarks",f"ブックマーク ({bookmark_count})","bookmark_border"),
+                                ("Settings","設定","settings")):
+            active=page==pages[name]
+            with st.container(width="content",key=f'nav-{"active" if active else "idle"}-{name}'):
+                link(name,label,icon=f":material/{icon}:")
 if "generation_job" in s:
     generation_status()
 if "generation_notice" in s:
@@ -440,6 +378,6 @@ if scope:
     else:
         domain=next(d for d in DOMAINS if d["id"]==scope.split(".")[0])
         guide=domain["url"] if "." not in scope else next(t for t in domain["tasks"] if t["id"]==scope)["url"]
-st.divider()
-st.markdown(f"[AWS 公式試験ガイド]({guide})")
-st.caption("PrepFox v0.8.0 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")
+st.markdown('<hr class="prepfox-footer-rule">',unsafe_allow_html=True)
+st.markdown(f"[:material/open_in_new: AWS 公式試験ガイド]({guide})")
+st.caption("PrepFox v0.9.0 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")

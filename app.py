@@ -221,24 +221,38 @@ def questions_page():
         st.info("この範囲に保存済みの問題はありません。")
         link("Study","学習",prefix)
         return
-    ids=[q["id"] for q in available]
-    lookup={q["id"]:q for q in available}
-    selected=st.selectbox("問題一覧",ids,index=ids.index(question_id) if question_id in ids else None,
-                          placeholder="問題を選択",format_func=lambda i:question_label(lookup[i]),
-                          key=f"history-select-{prefix}",filter_mode=None)
-    if selected is None:
-        return
-    q=lookup[selected]
-    attempts=store.attempts(q["id"])
-    with st.container(border=True,key="history_preview"):
-        link("Study",question_title(q),q["skill"],q["id"],width="stretch",icon=":material/arrow_forward:",icon_position="right")
-        st.caption(f'{timestamp(q["created"])} JST · {SKILLS[q["skill"]]["title"]} · 難易度：{difficulty_label(q.get("difficulty"))}')
-        st.write(q["body"])
-        if attempts:
-            latest=attempts[0]
-            st.caption(f'回答数 {len(attempts)} · 最新得点 {latest["score"]}/100 · {timestamp(latest["created"])} JST')
-        else:
-            st.caption("未回答")
+    page_size=20
+    total_pages=(len(available)+page_size-1)//page_size
+    # Keep older history URLs with a question ID useful: open its list page.
+    default_page=next((i//page_size+1 for i,q in enumerate(available) if q["id"]==question_id),1)
+    try:
+        current_page=int(st.query_params.get("p",str(default_page)))
+    except ValueError:
+        current_page=default_page
+    current_page=max(1,min(current_page,total_pages))
+    start=(current_page-1)*page_size
+    end=min(start+page_size,len(available))
+
+    def change_page(number):
+        st.query_params["p"]=str(number)
+        if "q" in st.query_params:
+            del st.query_params["q"]
+        st.rerun()
+
+    if total_pages>1:
+        with st.container(horizontal=True,vertical_alignment="center",gap="small",key="history_pagination"):
+            if st.button("前へ",key="history-prev",icon=":material/chevron_left:",
+                         disabled=current_page==1):
+                change_page(current_page-1)
+            st.caption(f"{start+1}–{end} / {len(available)} 件  ·  {current_page}/{total_pages}")
+            if st.button("次へ",key="history-next",icon=":material/chevron_right:",
+                         disabled=current_page==total_pages):
+                change_page(current_page+1)
+    with st.container(key="history_list"):
+        for q in available[start:end]:
+            link("Study",question_label(q),q["skill"],q["id"],width="stretch",
+                 icon=":material/arrow_forward:",icon_position="right")
+
 
 def legacy_answer_redirect():
     # Old /answer links still work, but there is no separate answering UI.
@@ -253,7 +267,7 @@ def render_question(q):
                 st.subheader(question_number(q),anchor=False)
                 st.caption(f'{timestamp(q["created"])} JST · {skill["title"]} · 難易度：{difficulty_label(q.get("difficulty"))}')
             state="on" if q["bookmarked"] else "off"
-            icon=":material/bookmark:" if q["bookmarked"] else ":material/bookmark_border:"
+            icon=":material/bookmark:"
             help_text="ブックマークを解除" if q["bookmarked"] else "ブックマークに追加"
             with st.container(horizontal=True,width="content",horizontal_alignment="right",key=f'bookmark-{state}-{q["id"]}'):
                 if st.button("",icon=icon,help=help_text,type="tertiary",key=f'bookmark-{q["id"]}'):
@@ -261,10 +275,15 @@ def render_question(q):
                     st.rerun()
         st.write(q["body"])
         st.caption("生成元：サンプル問題" if q["provider"]=="Sample" else f'生成モデル：{q["provider"]} / {q["model"]}')
-        with st.form(f'answer-{q["id"]}',clear_on_submit=False,border=False):
-            answer=st.text_area("解答",height=132,max_chars=20000,placeholder="設計とその理由を説明してください。",key=f'answer-text-{q["id"]}')
-            submit=st.form_submit_button("AI による採点",type="primary",icon=":material/check_circle:")
         notice_key=f'graded-{q["id"]}'
+        answer_key=f'answer-text-{q["id"]}'
+        # Reset this widget before recreating it on the post-save rerun.
+        # Other questions and failed/unsaved submissions keep their drafts.
+        if notice_key in s:
+            s[answer_key]=""
+        with st.form(f'answer-{q["id"]}',clear_on_submit=False,border=False):
+            answer=st.text_area("解答",height=132,max_chars=20000,placeholder="設計とその理由を説明してください。",key=answer_key)
+            submit=st.form_submit_button("AI による採点",type="primary",icon=":material/check_circle:")
         if notice_key in s:
             st.success(f"解答を保存しました。得点：{s.pop(notice_key)}/100.")
         if submit:
@@ -428,4 +447,4 @@ if scope:
         guide=domain["url"] if "." not in scope else next(t for t in domain["tasks"] if t["id"]==scope)["url"]
 st.markdown('<hr class="prepfox-footer-rule">',unsafe_allow_html=True)
 st.markdown(f"[:material/open_in_new: AWS 公式試験ガイド]({guide})")
-st.caption("PrepFox v0.9.1 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")
+st.caption("PrepFox v0.9.2 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")

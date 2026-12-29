@@ -81,7 +81,7 @@ class TestUI(unittest.TestCase):
             self.assertFalse(any(x.proto.page=="answer" for x in app.get("page_link")))
             bookmark=app.button(key="bookmark-sample-0012")
             self.assertEqual(bookmark.label,"")
-            self.assertEqual(bookmark.proto.icon,":material/bookmark_border:")
+            self.assertEqual(bookmark.proto.icon,":material/bookmark:")
             self.assertTrue(any(x.type=="flex_container" and x.proto.id.endswith("-bookmark-off-sample-0012") for x in app))
             bookmark.click().run()
             self.assertFalse(app.exception)
@@ -103,6 +103,7 @@ class TestUI(unittest.TestCase):
                 app.button[[b.label for b in app.button].index("AI による採点")].click().run()
             self.assertFalse(app.exception)
             self.assertTrue(any("74/100" in m.value for m in app.metric))
+            self.assertEqual(app.text_area(key="answer-text-sample-0012").value,"")
             self.assertTrue(any("Use a FIFO queue with customer message groups." in m.value for m in app.markdown))
             panel=next(m.value for m in app.markdown if m.value.startswith('<div class="prepfox-stats-pane">'))
             self.assertNotIn("<progress",panel)
@@ -153,6 +154,7 @@ class TestUI(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertEqual(Store().attempts("sample-0012")[0]["score"],74)
             self.assertEqual(len(Store().attempts("sample-0012")),1)
+            self.assertEqual(app.text_area(key="answer-text-sample-0012").value,"")
             self.follow(app,"Logs")
             self.assertTrue(any(h.value=="Logs" for h in app.header))
             self.assertEqual(len(app.dataframe[0].value),6)
@@ -184,42 +186,53 @@ class TestUI(unittest.TestCase):
             self.assertTrue(app.query_params["scope"] in SKILLS)
             self.assertTrue(app.text_area)
 
-    def test_history_order_and_selection(self):
+    @staticmethod
+    def history_links(app):
+        return [x.proto for x in app.get("page_link") if "q" in parse_qs(x.proto.query_string)]
+
+    def test_history_order_pagination_and_direct_links(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
             store=Store()
+            for i in range(23):
+                store.add_question("1.1.1",f"Scenario {i}","A","ChatGPT","test")
             with store.transaction() as data:
-                data["questions"][0]["created"]="2026-12-27T01:10:00+00:00"
-                data["questions"][1]["created"]="2026-12-28T01:10:00+00:00"
+                for i,q in enumerate(data["questions"]):
+                    q["created"]=f"2026-12-28T01:{i:02}:00+00:00"
+            ordered=store.questions()
+            expected=[q["id"] for q in ordered]
             app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
             self.follow(app,"履歴")
-            self.assertFalse(any(h.value=="履歴" for h in app.header))
-            self.assertIsNone(app.selectbox[0].value)
-            proto=app.selectbox[0].proto
-            self.assertEqual(proto.DESCRIPTOR.fields_by_name["filter_mode"].enum_type.values_by_number[proto.filter_mode].name,"FILTER_MODE_NONE")
-            self.assertTrue(app.selectbox[0].options[0].startswith("2026/12/28 10:10 · スキル 1.1.2 · 問題 #1"))
-            self.assertTrue(app.selectbox[0].options[1].startswith("2026/12/27 10:10 · スキル 1.1.1 · 問題 #1"))
-            history_hash=app._page_hash
-            app.selectbox[0].select("sample-0012").run()
-            self.assertFalse(app.exception)
-            self.assertEqual(app._page_hash,history_hash)
-            self.assertEqual(app.query_params,{})
+            self.assertFalse(app.selectbox)
             self.assertFalse(app.text_area)
-            self.assertTrue(any("あるオンライン小売企業" in m.value for m in app.markdown))
-            preview=next(x.proto for x in app.get("page_link") if x.proto.label.startswith("スキル 1.1.1 · 問題 #1"))
-            self.assertEqual(preview.page,"")
-            self.assertEqual(parse_qs(preview.query_string),{"scope":["1.1.1"],"q":["sample-0012"]})
-            self.follow(app,"スキル 1.1.1 · 問題 #1")
-            self.assertTrue(any(h.value.startswith("スキル 1.1.1:") for h in app.header))
-            self.assertTrue(app.text_area)
-            self.follow(app,"履歴")
-            self.assertIsNone(app.selectbox[0].value)
-            app.selectbox[0].select("sample-0013").run()
+            first=self.history_links(app)
+            self.assertEqual(len(first),20)
+            self.assertEqual([parse_qs(x.query_string)["q"][0] for x in first],expected[:20])
+            self.assertTrue(first[0].label.startswith("2026/12/28 10:24 · スキル 1.1.1"))
+            self.assertTrue(app.button(key="history-prev").disabled)
+            self.assertFalse(app.button(key="history-next").disabled)
+            app.button(key="history-next").click().run()
             self.assertFalse(app.exception)
-            self.assertFalse(app.text_area)
-            self.assertTrue(any("ある旅行予約会社" in m.value for m in app.markdown))
-            self.follow(app,"スキル 1.1.2 · 問題 #1")
+            self.assertEqual(app.query_params.get("p"),"2")
+            second=self.history_links(app)
+            self.assertEqual(len(second),5)
+            self.assertEqual([parse_qs(x.query_string)["q"][0] for x in second],expected[20:])
+            self.assertFalse(app.button(key="history-prev").disabled)
+            self.assertTrue(app.button(key="history-next").disabled)
+            app.button(key="history-prev").click().run()
+            self.assertEqual([parse_qs(x.query_string)["q"][0] for x in self.history_links(app)],expected[:20])
+            # Old question-specific URLs locate the appropriate list page.
+            app.query_params={"q":["sample-0013"]}
+            app.run()
+            old_link=next(x for x in self.history_links(app) if parse_qs(x.query_string)["q"]==["sample-0013"])
+            self.assertEqual(parse_qs(old_link.query_string),{"scope":["1.1.2"],"q":["sample-0013"]})
+            self.follow(app,old_link.label)
             self.assertTrue(any(h.value.startswith("スキル 1.1.2:") for h in app.header))
             self.assertTrue(app.text_area)
+            self.follow(app,"履歴")
+            app.query_params={"scope":["1.1.1"],"p":["999"]}
+            app.run()
+            self.assertEqual(len(self.history_links(app)),4)
+            self.assertTrue(app.button(key="history-next").disabled)
 
     def test_multiple_skill_questions_and_legacy_links(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
@@ -236,11 +249,15 @@ class TestUI(unittest.TestCase):
             app.query_params={"scope":["1.1.1"],"q":[second]}
             app.run()
             self.assertFalse(app.exception)
-            self.assertEqual(app.selectbox[0].value,second)
+            self.assertFalse(app.selectbox)
             self.assertFalse(app.text_area)
-            self.follow(app,"スキル 1.1.1 · 問題 #2")
+            row=next(x for x in self.history_links(app) if parse_qs(x.query_string)["q"]==[second])
+            self.follow(app,row.label)
             self.assertEqual(len(app.text_area),2)
             self.assertEqual(app.text_area[0].key,f"answer-text-{second}")
+            # Simulate an already-rendered draft in the other form.
+            app.session_state["answer-text-sample-0012"]="Unsubmitted draft in the first question"
+            app.run()
             app.text_area(key=f"answer-text-{second}").set_value("Answer to the second question only")
             result={"score":80,"scores":{"technical_accuracy":32,"completeness":24,"reasoning":16,"terminology":8},"feedback":"Good.","example_answer":"Example."}
             submit=next(b for b in app.button if b.key and f"answer-{second}-" in b.key)
@@ -249,6 +266,8 @@ class TestUI(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertEqual(Store().attempts(second)[0]["answer"],"Answer to the second question only")
             self.assertEqual(Store().attempts("sample-0012"),[])
+            self.assertEqual(app.text_area(key=f"answer-text-{second}").value,"")
+            self.assertEqual(app.text_area(key="answer-text-sample-0012").value,"Unsubmitted draft in the first question")
             self.assertTrue(any("80/100" in m.value for m in app.metric))
             panes={x.proto.id.rsplit("-question-pane-",1)[1]:x for x in app if x.type=="flex_container" and "-question-pane-" in x.proto.id}
             self.assertEqual(set(panes),{second,"sample-0012"})
@@ -299,8 +318,8 @@ class TestUI(unittest.TestCase):
             self.assertEqual(len(app.text_area),1)
             self.assertEqual(app.text_area[0].key,f"answer-text-{other}")
             self.follow(app,"履歴")
-            self.assertFalse(any("スキル 1.1.1 · 問題 #1" in x for x in app.selectbox[0].options))
-            self.assertTrue(any("スキル 1.1.1 · 問題 #2" in x for x in app.selectbox[0].options))
+            self.assertFalse(any("スキル 1.1.1 · 問題 #1" in x.label for x in self.history_links(app)))
+            self.assertTrue(any("スキル 1.1.1 · 問題 #2" in x.label for x in self.history_links(app)))
             # Deletion is available even before the first answer.
             app.query_params={}
             self.follow(app,"学習")

@@ -87,17 +87,21 @@ hr { border-color: var(--pf-border); margin: .6rem 0; }
 [class*="st-key-hierarchy-row-"] [data-testid="stVerticalBlock"] { gap:.2rem; }
 .st-key-hierarchy [data-testid="stPageLink-NavLink"],
 .st-key-bookmark_list [data-testid="stPageLink-NavLink"],
-.st-key-history_preview [data-testid="stPageLink-NavLink"] {
+.st-key-history_list [data-testid="stPageLink-NavLink"] {
   background:transparent !important; padding:0; margin:0; border:none; border-radius:0; width:100%; color:var(--pf-text);
 }
-.st-key-hierarchy [data-testid="stPageLink-NavLink"] p, .st-key-bookmark_list [data-testid="stPageLink-NavLink"] p, .st-key-history_preview [data-testid="stPageLink-NavLink"] p {
+.st-key-hierarchy [data-testid="stPageLink-NavLink"] p, .st-key-bookmark_list [data-testid="stPageLink-NavLink"] p, .st-key-history_list [data-testid="stPageLink-NavLink"] p {
   font-size:.93rem; line-height:1.55; font-weight:620; color:inherit; white-space:normal; overflow-wrap:anywhere;
 }
-.st-key-hierarchy [data-testid="stPageLink-NavLink"] span, .st-key-bookmark_list [data-testid="stPageLink-NavLink"] span, .st-key-history_preview [data-testid="stPageLink-NavLink"] span { white-space:normal; }
-.st-key-hierarchy [data-testid="stPageLink-NavLink"]:hover, .st-key-bookmark_list [data-testid="stPageLink-NavLink"]:hover, .st-key-history_preview [data-testid="stPageLink-NavLink"]:hover { color:var(--pf-accent); text-decoration:none; }
-.st-key-hierarchy [data-testid="stPageLink-NavLink"] [data-testid="stIconMaterial"], .st-key-bookmark_list [data-testid="stPageLink-NavLink"] [data-testid="stIconMaterial"], .st-key-history_preview [data-testid="stPageLink-NavLink"] [data-testid="stIconMaterial"] { color:var(--pf-accent); font-size:1.1rem; }
-.st-key-bookmark_list [data-testid="stPageLink-NavLink"] { padding:.45rem .2rem; border-bottom:1px solid var(--pf-border); }
-.st-key-history_preview { background:var(--pf-panel); border-radius:10px; }
+.st-key-hierarchy [data-testid="stPageLink-NavLink"] span, .st-key-bookmark_list [data-testid="stPageLink-NavLink"] span, .st-key-history_list [data-testid="stPageLink-NavLink"] span { white-space:normal; }
+.st-key-hierarchy [data-testid="stPageLink-NavLink"]:hover, .st-key-bookmark_list [data-testid="stPageLink-NavLink"]:hover, .st-key-history_list [data-testid="stPageLink-NavLink"]:hover { color:var(--pf-accent); text-decoration:none; }
+.st-key-hierarchy [data-testid="stPageLink-NavLink"] [data-testid="stIconMaterial"], .st-key-bookmark_list [data-testid="stPageLink-NavLink"] [data-testid="stIconMaterial"], .st-key-history_list [data-testid="stPageLink-NavLink"] [data-testid="stIconMaterial"] { color:var(--pf-accent); font-size:1.1rem; }
+.st-key-bookmark_list [data-testid="stPageLink-NavLink"],
+.st-key-history_list [data-testid="stPageLink-NavLink"] { padding:.45rem .2rem; border-bottom:1px solid var(--pf-border); }
+.st-key-history_list { gap:.15rem; }
+.st-key-history_list [data-testid="stPageLink-NavLink"] { padding:.55rem .2rem; min-height:2.3rem; }
+.st-key-history_list [data-testid="stPageLink-NavLink"] p { font-weight:500; font-size:.88rem; line-height:1.55; }
+.st-key-history_pagination { margin:.2rem 0 .35rem; }
 
 /* One pane per question with an inset treatment for its own answer history. */
 [class*="st-key-question-pane-"] { border:1px solid var(--pf-border) !important; background:var(--pf-panel); border-radius:12px; padding:.85rem 1rem !important; }
@@ -109,8 +113,20 @@ hr { border-color: var(--pf-border); margin: .6rem 0; }
 [class*="st-key-bookmark-on-"] button, [class*="st-key-bookmark-on-"] button span { color:var(--pf-accent) !important; }
 [class*="st-key-bookmark-off-"] button, [class*="st-key-bookmark-off-"] button span { color:var(--pf-muted) !important; }
 [class*="st-key-bookmark-on-"] button, [class*="st-key-bookmark-off-"] button { min-width:2.2rem; min-height:2.2rem; padding:.35rem; border-radius:7px; }
-[class*="st-key-bookmark-on-"] button { background:var(--pf-accent-soft); }
-[class*="st-key-bookmark-on-"] button span[data-testid="stIconMaterial"] { font-variation-settings:"FILL" 1; }
+/* The bundled icon font has an outline-only bookmark glyph. Draw the
+   same silhouette in both states, retaining the native button semantics. */
+[class*="st-key-bookmark-on-"] button [data-testid="stIconMaterial"],
+[class*="st-key-bookmark-off-"] button [data-testid="stIconMaterial"] {
+  display:inline-block; width:15px; height:19px; font-size:0 !important;
+  line-height:0; background:currentColor;
+}
+[class*="st-key-bookmark-on-"] button [data-testid="stIconMaterial"] {
+  clip-path:polygon(7% 0,93% 0,100% 7%,100% 100%,50% 77%,0 100%,0 7%);
+}
+[class*="st-key-bookmark-off-"] button [data-testid="stIconMaterial"] {
+  clip-path:polygon(evenodd,7% 0,93% 0,100% 7%,100% 100%,50% 77%,0 100%,0 7%,7% 0,
+    14% 11%,14% 82%,50% 65%,86% 82%,86% 11%,14% 11%,7% 0);
+}
 [data-testid="stForm"] { padding:0; }
 [data-testid="stForm"] [data-testid="stVerticalBlock"] { gap:.5rem; }
 

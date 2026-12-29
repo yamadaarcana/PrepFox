@@ -1,15 +1,13 @@
 """PrepFox Streamlit dashboard."""
 import calendar
 import json
-import random
 from datetime import date, datetime
 from html import escape
 from pathlib import Path
 import streamlit as st
-from learning import RUBRIC, RUBRIC_LABELS, evaluate
-from generation import GenerationJob
-from diagnostics import log_event, read_logs
-from concurrent.futures import CancelledError
+from learning import RUBRIC, RUBRIC_LABELS
+from jobs import Batch, submit_grade
+from diagnostics import read_logs
 from difficulty import DIFFICULTIES, difficulty_label
 from providers import CODEX_MODELS, NANO_MODELS, PROVIDERS, ProviderError, catalog, key_from
 from store import Store, timestamp, JST
@@ -79,55 +77,51 @@ def breadcrumb(prefix):
             else:
                 st.markdown(crumb,width="content")
 
-def create_question(prefix):
-    ids=skill_ids(prefix)
-    if not ids:
-        st.warning("この範囲にスキルがありません。"); return
-    existing=store.questions(prefix)
-    counts={i:0 for i in ids}
-    for q in existing:
-        if q["skill"] in counts: counts[q["skill"]]+=1
-    skill=SKILLS[random.choice([i for i,n in counts.items() if n==min(counts.values())])]
-    payload={"skill":skill,"provider":prefs["writer_provider"],"model":prefs["writer_model"],
-             "key":key_from(s.nano_key),"previous":[q["body"] for q in store.questions(skill["id"])][:10],
-             "difficulty":prefs["difficulty"]}
-    s.pop("generation_notice",None)
-    s.generation_job=GenerationJob(payload,prefix)
-    st.rerun()
+grades=s.setdefault("grades",{})
 
 def question_actions(prefix):
-    if st.button(f"問題を生成（{difficulty_label(prefs['difficulty'])}）",key=f"gen-{prefix}",
-                 type="primary",icon=":material/auto_awesome:",disabled="generation_job" in s):
-        create_question(prefix)
+    busy="generation_job" in s
+    with st.container(horizontal=True,wrap=False,vertical_alignment="bottom",gap="small"):
+        generate=st.button(f"問題を生成（{difficulty_label(prefs['difficulty'])}）",key=f"gen-{prefix}",
+                           type="primary",icon=":material/auto_awesome:",disabled=busy)
+        quantity=st.selectbox("数量",range(1,6),key=f"quantity-{prefix}",width=82,disabled=busy)
+    if generate and not busy:
+        s.generation_job=Batch(store,prefix,quantity,prefs,key_from(s.nano_key))
+        st.rerun()
 
 @st.fragment(run_every=.5)
-def generation_status():
+def background_status():
+    for ident,(future,answer) in list(grades.items()):
+        if future.done():
+            del grades[ident]
+            try:
+                s[f"graded-{ident}"]=future.result()
+            except Exception as exc:
+                message=str(exc) if isinstance(exc,ProviderError) else "処理に失敗しました。"
+                s[f"failed-{ident}"]=(answer,message)
+            st.rerun()
+    if grades:
+        st.caption(f"AI 採点中 · {len(grades)} 件")
     job=s.get("generation_job")
     if not job:
         return
-    with st.container(border=True):
-        a,b=st.columns([5,1.4],vertical_alignment="center")
-        a.caption(f"{job.model} で問題を生成中…")
-        if b.button("生成を停止",key="cancel-generation",icon=":material/stop_circle:",use_container_width=True):
-            job.cancel()
-            s.pop("generation_job",None)
-            s.generation_notice=("info","問題生成を停止しました。新しい問題は保存されていません。")
-            st.rerun()
-    if not job.done:
-        return
-    # The worker cannot write the store. Check cancellation before committing.
+    if job.worker.is_alive():
+        with st.container(horizontal=True,vertical_alignment="center"):
+            st.caption(f"{job.model} で問題を生成中…  {len(job.saved)+len(job.errors)}/{job.total}")
+            if st.button("生成を停止",key="cancel-generation",icon=":material/stop_circle:"):
+                job.cancel()
+            else:
+                return
     s.pop("generation_job",None)
-    try:
-        body,reference=job.result()
-        ident=store.add_question(job.skill_id,body,reference,job.provider,job.model,job.difficulty)
-    except CancelledError:
-        s.generation_notice=("info","問題生成を停止しました。新しい問題は保存されていません。")
-    except (ProviderError,OSError,ValueError) as exc:
-        s.generation_notice=("error",str(exc) if isinstance(exc,ProviderError) else "問題の生成または保存に失敗しました。")
+    if job.cancelled:
+        notice=("info",f"問題生成を停止しました。保存済み：{len(job.saved)} 件")
+    elif job.errors:
+        notice=("error",f"保存済み：{len(job.saved)} 件 · 失敗：{len(job.errors)} 件 · {job.errors[0]}")
     else:
-        if page==pages["Study"] and scope==job.scope:
-            go("Study",job.skill_id,ident)
-        s.generation_notice=("success","問題を生成しました。",job.skill_id,ident)
+        if job.total==1 and page==pages["Study"] and scope==job.scope and scope not in SKILLS:
+            go("Study",*job.saved[0])
+        notice=("success",f"問題を {len(job.saved)} 件生成しました。")
+    s.generation_notice=(*notice,list(job.saved))
     st.rerun()
 
 def hierarchy_row(item):
@@ -178,22 +172,22 @@ def question_preview(q):
 
 
 def question_table(rows, name):
-    widths=[1.85,2.35,.75,5.05]
+    widths=[5.05,1.85,2.35,.75]
     with st.container(key=f"qtable-{name}"):
         with st.container(key=f"qtable-header-{name}"):
             for column,label in zip(st.columns(widths,gap="small",wrap=False),
-                                    ("回答日時","スキル","問題#","問題文")):
+                                    ("問題文","回答日時","スキル","問題#")):
                 column.markdown(f"**{label}**")
         for q in rows:
             with st.container(key=f'qtable-row-{q["id"]}'):
-                a,b,c,d=st.columns(widths,gap="small",vertical_alignment="center",wrap=False)
-                a.markdown(timestamp(q["answered_at"]) if q["answered_at"] else "—")
+                preview,date_col,skill_col,number_col=st.columns(widths,gap="small",vertical_alignment="center",wrap=False)
+                date_col.markdown(timestamp(q["answered_at"]) if q["answered_at"] else "—")
                 skill=SKILLS[q["skill"]]
-                b.markdown(f'{q["skill"]} · {skill["title"]}')
-                c.markdown(f'#{q["number"]}')
-                with d:
+                skill_col.markdown(f'{q["skill"]} · {skill["title"]}')
+                number_col.markdown(f'#{q["number"]}')
+                with preview:
                     link("Study",question_preview(q),q["skill"],q["id"],width="stretch",
-                         icon=":material/arrow_forward:",icon_position="right")
+                         icon=":material/arrow_forward:",icon_position="left")
 
 
 def skill_questions(prefix):
@@ -292,33 +286,31 @@ def render_question(q):
         st.caption("生成元：サンプル問題" if q["provider"]=="Sample" else f'生成モデル：{q["provider"]} / {q["model"]}')
         notice_key=f'graded-{q["id"]}'
         answer_key=f'answer-text-{q["id"]}'
-        # Reset this widget before recreating it on the post-save rerun.
-        # Other questions and failed/unsaved submissions keep their drafts.
-        if notice_key in s:
+        ident=q["id"]
+        busy=ident in grades
+        failure=s.pop(f"failed-{ident}",None)
+        if busy:
+            s[answer_key]=grades[ident][1]
+        elif failure:
+            s[answer_key]=failure[0]
+        elif notice_key in s:
             s[answer_key]=""
-        with st.form(f'answer-{q["id"]}',clear_on_submit=False,border=False):
-            answer=st.text_area("解答",height=132,max_chars=20000,placeholder="設計とその理由を説明してください。",key=answer_key)
-            submit=st.form_submit_button("AI による採点",type="primary",icon=":material/check_circle:")
+        with st.form(f'answer-{ident}',clear_on_submit=False,border=False):
+            answer=st.text_area("解答",height=132,max_chars=20000,placeholder="設計とその理由を説明してください。",
+                                key=answer_key,disabled=busy)
+            submit=st.form_submit_button("AI による採点",type="primary",icon=":material/check_circle:",disabled=busy)
+        if failure:
+            st.error(failure[1]+" 解答はそのまま再送信できます。詳細は Logs を確認してください。")
+            link("Logs","Logs",icon=":material/receipt_long:")
         if notice_key in s:
             st.success(f"解答を保存しました。得点：{s.pop(notice_key)}/100.")
-        if submit:
-            if not answer.strip(): st.warning("解答を入力してください。")
+        if submit and not busy:
+            if not answer.strip():
+                st.warning("解答を入力してください。")
             else:
-                provider,model=prefs["evaluator_provider"],prefs["evaluator_model"]
-                try:
-                    with st.spinner(f"{model} で採点中…"):
-                        result=evaluate(q,answer,skill,provider,model,key_from(s.nano_key))
-                        store.add_attempt(q["id"],answer,result,provider,model)
-                    s[notice_key]=result["score"]
-                    st.rerun()
-                except ProviderError as exc:
-                    st.error(str(exc)+" 解答はそのまま再送信できます。詳細は Logs を確認してください。")
-                    link("Logs","Logs",icon=":material/receipt_long:")
-                except (OSError,ValueError):
-                    log_event(secret=key_from(s.nano_key),operation="grading",provider=provider,model=model,
-                              skill_id=q["skill"],question_id=q["id"],status="error",code="processing_or_storage_error")
-                    st.error("処理に失敗しました。保存領域と設定を確認してください。")
-                    link("Logs","Logs",icon=":material/receipt_long:")
+                future=submit_grade(store,q,answer,prefs["evaluator_provider"],prefs["evaluator_model"],key_from(s.nano_key))
+                grades[ident]=(future,answer)
+                st.rerun()
         st.subheader("解答履歴",anchor=False)
         attempts=store.attempts(q["id"])
         if not attempts: st.caption("解答履歴はありません。最初の解答を入力してください。")
@@ -331,7 +323,7 @@ def render_question(q):
         with st.expander("削除",key=f'delete-panel-{q["id"]}',icon=":material/delete_outline:"):
             st.warning("この問題とすべての解答・採点結果・ブックマークを削除します。元に戻せません。")
             confirmed=st.checkbox("確認しました",key=f'confirm-{q["id"]}')
-            if st.button("削除",icon=":material/delete_outline:",disabled=not confirmed,key=f'delete-{q["id"]}'):
+            if st.button("削除",icon=":material/delete_outline:",disabled=busy or not confirmed,key=f'delete-{q["id"]}'):
                 try:
                     store.delete_question(q["id"])
                 except (OSError,ValueError):
@@ -491,13 +483,13 @@ with st.container(key="top_nav"):
             active=page==pages[name]
             with st.container(width="content",key=f'nav-{"active" if active else "idle"}-{name}'):
                 link(name,label,icon=f":material/{icon}:")
-if "generation_job" in s:
-    generation_status()
+if "generation_job" in s or grades:
+    background_status()
 if "generation_notice" in s:
     notice=s.pop("generation_notice")
     getattr(st,notice[0])(notice[1])
-    if len(notice)>2:
-        link("Study","回答",notice[2],notice[3])
+    for i,(skill,ident) in enumerate(notice[2],1):
+        link("Study",f"問題 {i} · {SKILLS[skill]['title']}",skill,ident)
 page.run()
 guide=EXAM_URL
 if scope:

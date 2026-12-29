@@ -50,7 +50,7 @@ def required_text(value, label, max_length=12000):
         raise ResponseFormatError("AI の応答項目が無効です: "+label,"invalid_"+label)
     return value.strip()
 
-def generate(skill, provider, model, key="", previous=(), difficulty=DEFAULT_DIFFICULTY):
+def generate(skill, provider, model, key="", previous=(), difficulty=DEFAULT_DIFFICULTY, *, question_id=None):
     difficulty=normalize_difficulty(difficulty)
     label, criteria=DIFFICULTIES[difficulty]
     target_min,target_max,min_length,max_length=QUESTION_LENGTHS[difficulty]
@@ -74,7 +74,7 @@ def generate(skill, provider, model, key="", previous=(), difficulty=DEFAULT_DIF
         "question と expected_answer の2つの文字列を持つ JSON を返してください。expected_answer は採点用の技術的に正確な模範解答です。"
         "問題文と模範解答は必ず自然な日本語で記述してください。AWS のサービス名・技術用語・JSON キーは原語で構いません。",
         {"skill":skill,"difficulty":difficulty,"difficulty_label":label,"difficulty_criteria":criteria,"question_length_target":[target_min,target_max],"avoid_repeating":list(previous)[-10:]},key,
-        operation="generation",schema=GENERATION_SCHEMA,validate=validate)
+        operation="generation",schema=GENERATION_SCHEMA,validate=validate,question_id=question_id)
 
 def validate_evaluation(result):
     parts=result.get("scores")

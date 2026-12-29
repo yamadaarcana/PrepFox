@@ -1,10 +1,12 @@
 """PrepFox Streamlit dashboard."""
+import json
 import random
 from html import escape
 from pathlib import Path
 import streamlit as st
 from learning import RUBRIC, RUBRIC_LABELS, evaluate
 from generation import GenerationJob
+from diagnostics import log_event, read_logs
 from concurrent.futures import CancelledError
 from difficulty import DIFFICULTIES, difficulty_label
 from providers import CODEX_MODELS, NANO_MODELS, PROVIDERS, ProviderError, catalog, key_from
@@ -275,7 +277,14 @@ def render_question(q):
                         store.add_attempt(q["id"],answer,result,provider,model)
                     s[notice_key]=result["score"]
                     st.rerun()
-                except (ProviderError,OSError,ValueError) as exc: st.error(str(exc) if isinstance(exc,ProviderError) else "処理に失敗しました。保存領域と設定を確認してください。")
+                except ProviderError as exc:
+                    st.error(str(exc)+" 解答はそのまま再送信できます。詳細は Logs を確認してください。")
+                    link("Logs","Logs",icon=":material/receipt_long:")
+                except (OSError,ValueError):
+                    log_event(secret=key_from(s.nano_key),operation="grading",provider=provider,model=model,
+                              skill_id=q["skill"],question_id=q["id"],status="error",code="processing_or_storage_error")
+                    st.error("処理に失敗しました。保存領域と設定を確認してください。")
+                    link("Logs","Logs",icon=":material/receipt_long:")
         st.subheader("解答履歴",anchor=False)
         attempts=store.attempts(q["id"])
         if not attempts: st.caption("解答履歴はありません。最初の解答を入力してください。")
@@ -306,6 +315,44 @@ def bookmarks_page():
     with st.container(key="bookmark_list"):
         for q in questions:
             link("Study",question_title(q),q["skill"],q["id"],width="stretch",icon=":material/arrow_forward:",icon_position="right")
+
+def logs_page():
+    st.header("Logs",anchor=False)
+    st.caption("AI の問題生成・採点の実行記録。日時は日本標準時です。解答本文・AI の応答本文・API キーは記録しません。")
+    a,b=st.columns(2)
+    operation=a.selectbox("処理",["all","grading","generation"],
+                          format_func=lambda value:{"all":"すべて","grading":"AI による採点","generation":"問題生成"}[value],
+                          key="logs-operation")
+    status=b.selectbox("ステータス",["all","error","retry","success","started"],
+                       format_func=lambda value:{"all":"すべて","error":"エラー","retry":"再試行","success":"成功","started":"開始"}[value],
+                       key="logs-status")
+    try:
+        records=read_logs()
+    except OSError:
+        st.error("ログを読み取れません。保存領域の権限を確認してください。")
+        return
+    entries=[record for record in records if (operation=="all" or record.get("operation")==operation)
+             and (status=="all" or record.get("status")==status)]
+    if not entries:
+        st.info("該当するログはありません。")
+        return
+    rows=[]
+    for record in entries:
+        try:
+            created=timestamp(record["created"])
+        except (ValueError,TypeError):
+            created="—"
+        rows.append({"日時 (JST)":created,"処理":record.get("operation",""),
+                     "ステータス":record.get("status",""),"プロバイダー":record.get("provider",""),
+                     "モデル":record.get("model",""),"スキル":record.get("skill_id",""),
+                     "問題 ID":record.get("question_id",""),"試行":record.get("attempt"),
+                     "処理時間 (ms)":record.get("duration_ms"),"エラーコード":record.get("code",""),
+                     "詳細":", ".join(f"{field}={record[field]}" for field in
+                                      ("response_chars","json_line","json_column","http_status","exit_code","finish_reason") if field in record),
+                     "リクエスト ID":record.get("request_id","")})
+    st.dataframe(rows,hide_index=True,width="stretch")
+    st.download_button("ログをエクスポート",data="".join(json.dumps(row,ensure_ascii=False)+"\n" for row in entries),
+                       file_name="prepfox-ai.jsonl",mime="application/x-ndjson",icon=":material/download:")
 
 def settings_page():
     st.header("設定",anchor=False)
@@ -349,6 +396,7 @@ pages={
     "Questions":st.Page(questions_page,title="履歴",url_path="questions"),
     "LegacyAnswer":st.Page(legacy_answer_redirect,title="回答",url_path="answer",visibility="hidden"),
     "Bookmarks":st.Page(bookmarks_page,title="ブックマーク",url_path="bookmarks"),
+    "Logs":st.Page(logs_page,title="Logs",url_path="logs"),
     "Settings":st.Page(settings_page,title="設定",url_path="settings"),
 }
 page=st.navigation(list(pages.values()),position="hidden")
@@ -360,7 +408,7 @@ with st.container(key="top_nav"):
     with st.container(horizontal=True,gap="small",vertical_alignment="center",key="nav_links"):
         for name,label,icon in (("Study","学習","menu_book"),("Questions","履歴","history"),
                                 ("Bookmarks",f"ブックマーク ({bookmark_count})","bookmark_border"),
-                                ("Settings","設定","settings")):
+                                ("Logs","Logs","receipt_long"),("Settings","設定","settings")):
             active=page==pages[name]
             with st.container(width="content",key=f'nav-{"active" if active else "idle"}-{name}'):
                 link(name,label,icon=f":material/{icon}:")
@@ -380,4 +428,4 @@ if scope:
         guide=domain["url"] if "." not in scope else next(t for t in domain["tasks"] if t["id"]==scope)["url"]
 st.markdown('<hr class="prepfox-footer-rule">',unsafe_allow_html=True)
 st.markdown(f"[:material/open_in_new: AWS 公式試験ガイド]({guide})")
-st.caption("PrepFox v0.9.0 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")
+st.caption("PrepFox v0.9.1 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")

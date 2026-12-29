@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +17,9 @@ RESULT={"scores":{"technical_accuracy":30,"completeness":20,"reasoning":15,"term
 class TestCore(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
+        self.log_env=patch.dict(os.environ,{"PREPFOX_DATA_DIR":self.tmp.name})
+        self.log_env.start()
+        self.addCleanup(self.log_env.stop)
         self.path=Path(self.tmp.name)/"study.json"
         self.store=Store(self.path)
     def tearDown(self): self.tmp.cleanup()

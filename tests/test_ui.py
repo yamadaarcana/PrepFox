@@ -39,9 +39,9 @@ class TestUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
             app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
             self.assertFalse(app.exception)
-            nav={x.proto.label:x.proto for x in app.get("page_link")[:5]}
+            nav={x.proto.label:x.proto for x in app.get("page_link")[:6]}
             for label,icon in (("学習","menu_book"),("履歴","history"),
-                               ("ブックマーク (0)","bookmark_border"),("設定","settings")):
+                               ("ブックマーク (0)","bookmark_border"),("Logs","receipt_long"),("設定","settings")):
                 self.assertEqual(nav[label].icon,f":material/{icon}:")
             self.assertEqual(app.button(key="gen-").proto.icon,":material/auto_awesome:")
             self.assertTrue(any(".st-key-top_nav" in m.value and "--pf-font" in m.value
@@ -56,7 +56,7 @@ class TestUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
             app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
             self.assertFalse(app.exception)
-            self.assertEqual(len(app.get("page_link")),10)
+            self.assertEqual(len(app.get("page_link")),11)
             self.assertFalse(any("保存済み問題を練習" in b.label for b in app.button))
             self.assertTrue(any('問題数' in m.value and '回答数' in m.value and '平均点' in m.value and '学習済みスキル' in m.value and '<progress value="0" max="115"' in m.value for m in app.markdown))
             self.follow(app,"1 ·")
@@ -123,6 +123,43 @@ class TestUI(unittest.TestCase):
             self.follow(app,"🦊 PrepFox")
             self.assertEqual(app.query_params,{})
             self.assertIn("上級",app.button(key="gen-").label)
+
+    def test_grading_failure_and_logs(self):
+        import json
+        from diagnostics import read_logs
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}):
+            store=Store()
+            store.save_settings({"evaluator_provider":"NanoGPT","evaluator_model":"test-model"})
+            app=AppTest.from_file(str(Path(__file__).parent.parent/"app.py"),default_timeout=20).run()
+            app.query_params={"scope":["1.1.1"]}
+            app.run()
+            answer="SNS と SQS でイベント処理を分離します。"
+            app.text_area(key="answer-text-sample-0012").set_value(answer)
+            submit=next(b for b in app.button if b.label=="AI による採点")
+            with patch("providers.nano_request",return_value={"choices":[{"message":{"content":"not JSON"}}]}) as req:
+                submit.click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(req.call_count,2)
+            self.assertEqual(Store().attempts("sample-0012"),[])
+            self.assertEqual(app.text_area(key="answer-text-sample-0012").value,answer)
+            self.assertTrue(any("Logs" in e.value for e in app.error))
+            self.assertEqual(read_logs()[0]["status"],"error")
+            # Re-submit the same input; a wrapped JSON reply should grade and save once.
+            result={"scores":{"technical_accuracy":30,"completeness":20,"reasoning":15,"terminology":9},
+                    "feedback":"Good.","example_answer":"Example."}
+            reply={"choices":[{"message":{"content":"Result:\n```json\n"+json.dumps(result)+"\n```"}}]}
+            with patch("providers.nano_request",return_value=reply):
+                next(b for b in app.button if b.label=="AI による採点").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(Store().attempts("sample-0012")[0]["score"],74)
+            self.assertEqual(len(Store().attempts("sample-0012")),1)
+            self.follow(app,"Logs")
+            self.assertTrue(any(h.value=="Logs" for h in app.header))
+            self.assertEqual(len(app.dataframe[0].value),6)
+            app.selectbox(key="logs-status").select("error").run()
+            self.assertFalse(app.exception)
+            self.assertEqual(len(app.dataframe[0].value),1)
+            self.assertEqual(app.dataframe[0].value.iloc[0]["エラーコード"],"missing_json_object")
 
     def test_generation_cancel_and_complete(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"PREPFOX_DATA_DIR":tmp}), patch("generation.GenerationJob",FakeJob):

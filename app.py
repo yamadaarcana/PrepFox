@@ -36,6 +36,12 @@ st.markdown("""<style>
 .prepfox-row-stats span {white-space:nowrap;}
 .st-key-breadcrumbs [data-testid="stPageLink-NavLink"] {background:transparent !important; padding:0; margin:0;}
 .st-key-breadcrumbs [data-testid="stPageLink-NavLink"] p {font-size:.76rem; color:#F39A56; font-weight:500;}
+.st-key-breadcrumbs [data-testid="stPageLink-NavLink"] span {white-space:normal; display:block;}
+.st-key-breadcrumbs [data-testid="stPageLink-NavLink"]:hover {text-decoration:underline;}
+[class*="st-key-bookmark-on-"] button, [class*="st-key-bookmark-on-"] button span {color:#F39A56 !important;}
+[class*="st-key-bookmark-off-"] button, [class*="st-key-bookmark-off-"] button span {color:#A7B0BF !important;}
+[class*="st-key-bookmark-on-"] button, [class*="st-key-bookmark-off-"] button {min-width:2rem; padding:.15rem .3rem;}
+[class*="st-key-bookmark-on-"] button span[data-testid="stIconMaterial"] {font-variation-settings:"FILL" 1;}
 .st-key-breadcrumbs [data-testid="stMarkdownContainer"] p {font-size:.76rem; color:#A7B0BF;}
 .st-key-bookmark_list [data-testid="stPageLink-NavLink"] {padding:.15rem 0; background:transparent !important;}
 .st-key-bookmark_list [data-testid="stPageLink-NavLink"] span, .st-key-history_preview [data-testid="stPageLink-NavLink"] span {white-space:normal; display:block;}
@@ -115,16 +121,22 @@ def breadcrumb(prefix):
     if not prefix:
         return
     parts=prefix.split(".")
-    with st.container(horizontal=True,gap="small",key="breadcrumbs",vertical_alignment="center"):
+    domain=next(d for d in DOMAINS if d["id"]==parts[0])
+    trail=[domain]
+    if len(parts)>=2:
+        task=next(t for t in domain["tasks"] if t["id"]==".".join(parts[:2]))
+        trail.append(task)
+    if len(parts)==3:
+        trail.append(SKILLS[prefix])
+    with st.container(horizontal=True,gap="small",key="breadcrumbs",vertical_alignment="center",wrap=True):
         link("Study","学習")
-        for i,label in enumerate(("分野","タスク","スキル")[:len(parts)],1):
-            ident=".".join(parts[:i])
-            st.markdown("/")
-            crumb=f"{label} {ident}"
-            if i<len(parts):
-                link("Study",crumb,ident)
+        for i,item in enumerate(trail):
+            st.markdown("/",width="content")
+            crumb=f'{item["id"]} · {item["title"]}'
+            if i<len(trail)-1:
+                link("Study",crumb,item["id"])
             else:
-                st.markdown(crumb)
+                st.markdown(crumb,width="content")
 
 def create_question(prefix):
     ids=skill_ids(prefix)
@@ -237,9 +249,7 @@ def skill_questions(prefix):
     if question_id:
         questions.sort(key=lambda q:q["id"]!=question_id)
     with st.container(key="skill_question_list"):
-        for i,q in enumerate(questions):
-            if i:
-                st.divider()
+        for q in questions:
             render_question(q)
 
 def render_attempt(attempt, number, older=False):
@@ -298,13 +308,19 @@ def legacy_answer_redirect():
 
 def render_question(q):
     skill=SKILLS[q["skill"]]
-    with st.container(border=True):
-        a,b=st.columns([5,2])
+    with st.container(border=True,key=f'question-pane-{q["id"]}'):
+        a,b=st.columns([12,1],vertical_alignment="top")
         a.subheader(question_title(q))
         a.caption(f'{timestamp(q["created"])} JST')
         a.caption(f'スキル {skill["id"]} · {skill["title"]} · 難易度：{difficulty_label(q.get("difficulty"))}')
-        if b.button("★ 保存済み" if q["bookmarked"] else "☆ ブックマーク",key=f'bookmark-{q["id"]}',use_container_width=True):
-            store.bookmark(q["id"],not q["bookmarked"]); st.rerun()
+        with b:
+            state="on" if q["bookmarked"] else "off"
+            icon=":material/bookmark:" if q["bookmarked"] else ":material/bookmark_border:"
+            help_text="ブックマークを解除" if q["bookmarked"] else "ブックマークに追加"
+            with st.container(horizontal=True,horizontal_alignment="right",key=f'bookmark-{state}-{q["id"]}'):
+                if st.button("",icon=icon,help=help_text,type="tertiary",key=f'bookmark-{q["id"]}'):
+                    store.bookmark(q["id"],not q["bookmarked"])
+                    st.rerun()
         st.write(q["body"])
         st.caption("生成元：サンプル問題" if q["provider"]=="Sample" else f'生成モデル：{q["provider"]} / {q["model"]}')
         with st.form(f'answer-{q["id"]}',clear_on_submit=False):
@@ -324,21 +340,21 @@ def render_question(q):
                     s[notice_key]=result["score"]
                     st.rerun()
                 except (ProviderError,OSError,ValueError) as exc: st.error(str(exc) if isinstance(exc,ProviderError) else "処理に失敗しました。保存領域と設定を確認してください。")
-    st.subheader("解答履歴")
-    attempts=store.attempts(q["id"])
-    if not attempts: st.caption("解答履歴はありません。最初の解答を入力してください。")
-    for i,a in enumerate(attempts):
-        number=len(attempts)-i
-        if i==0: render_attempt(a,number)
-        else:
-            with st.expander(f'解答 #{number} · {timestamp(a["created"])} · {a["score"]}/100'):
-                render_attempt(a,number,older=True)
-    if attempts:
-        with st.expander("解答履歴の削除"):
-            st.warning("この問題の解答履歴をすべて削除します。問題とブックマークは残ります。")
-            confirmed=st.checkbox("確認しました",key=f'confirm-{q["id"]}')
-            if st.button("履歴を削除",disabled=not confirmed,key=f'delete-{q["id"]}'):
-                store.delete_attempts(q["id"]); st.rerun()
+        st.subheader("解答履歴")
+        attempts=store.attempts(q["id"])
+        if not attempts: st.caption("解答履歴はありません。最初の解答を入力してください。")
+        for i,a in enumerate(attempts):
+            number=len(attempts)-i
+            if i==0: render_attempt(a,number)
+            else:
+                with st.expander(f'解答 #{number} · {timestamp(a["created"])} · {a["score"]}/100'):
+                    render_attempt(a,number,older=True)
+        if attempts:
+            with st.expander("解答履歴の削除"):
+                st.warning("この問題の解答履歴をすべて削除します。問題とブックマークは残ります。")
+                confirmed=st.checkbox("確認しました",key=f'confirm-{q["id"]}')
+                if st.button("履歴を削除",disabled=not confirmed,key=f'delete-{q["id"]}'):
+                    store.delete_attempts(q["id"]); st.rerun()
 
 def bookmarks_page():
     st.header("ブックマーク")
@@ -418,4 +434,4 @@ if scope:
         guide=domain["url"] if "." not in scope else next(t for t in domain["tasks"] if t["id"]==scope)["url"]
 st.divider()
 st.markdown(f"[AWS 公式試験ガイド]({guide})")
-st.caption("PrepFox v0.6.0 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")
+st.caption("PrepFox v0.7.0 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")

@@ -6,7 +6,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs
 from streamlit.testing.v1 import AppTest
 from store import Store
-from syllabus import SKILLS
+from syllabus import DOMAINS, SKILLS
 
 
 class FakeJob:
@@ -46,14 +46,30 @@ class TestUI(unittest.TestCase):
             self.assertTrue(any("分野 1:" in h.value for h in app.header))
             self.assertFalse(any(x.proto.label.startswith("←") for x in app.get("page_link")))
             self.follow(app,"1.1 ·")
-            self.assertTrue(any(x.proto.label=="分野 1" for x in app.get("page_link")))
+            domain=DOMAINS[0]
+            task=domain["tasks"][0]
+            domain_label=f'{domain["id"]} · {domain["title"]}'
+            task_label=f'{task["id"]} · {task["title"]}'
+            self.assertTrue(any(x.proto.label==domain_label and parse_qs(x.proto.query_string)=={"scope":["1"]} for x in app.get("page_link")))
+            self.assertTrue(any(m.value==task_label for m in app.markdown))
             self.follow(app,"1.1.1 ·")
             self.assertEqual(app.button(key="gen-1.1.1").disabled,False)
+            self.assertTrue(any(x.proto.label==domain_label and parse_qs(x.proto.query_string)=={"scope":["1"]} for x in app.get("page_link")))
+            self.assertTrue(any(x.proto.label==task_label and parse_qs(x.proto.query_string)=={"scope":["1.1"]} for x in app.get("page_link")))
+            self.assertTrue(any(m.value==f'1.1.1 · {SKILLS["1.1.1"]["title"]}' for m in app.markdown))
             self.assertEqual(len(app.text_area),1)
             self.assertTrue(any("スキル 1.1.1 · 問題 #1" in h.value for h in app.subheader))
             self.assertFalse(any(x.proto.page=="answer" for x in app.get("page_link")))
-            app.button(key="bookmark-sample-0012").click().run()
+            bookmark=app.button(key="bookmark-sample-0012")
+            self.assertEqual(bookmark.label,"")
+            self.assertEqual(bookmark.proto.icon,":material/bookmark_border:")
+            self.assertTrue(any(x.type=="flex_container" and x.proto.id.endswith("-bookmark-off-sample-0012") for x in app))
+            bookmark.click().run()
             self.assertFalse(app.exception)
+            self.assertTrue(Store().get_question("sample-0012")["bookmarked"])
+            self.assertEqual(app.button(key="bookmark-sample-0012").label,"")
+            self.assertEqual(app.button(key="bookmark-sample-0012").proto.icon,":material/bookmark:")
+            self.assertTrue(any(x.type=="flex_container" and x.proto.id.endswith("-bookmark-on-sample-0012") for x in app))
             self.follow(app,"ブックマーク")
             self.assertFalse(app.button)
             bookmarked=[x.proto for x in app.get("page_link") if x.proto.label.startswith("スキル 1.1.1 · 問題 #1")]
@@ -175,6 +191,15 @@ class TestUI(unittest.TestCase):
             self.assertEqual(Store().attempts(second)[0]["answer"],"Answer to the second question only")
             self.assertEqual(Store().attempts("sample-0012"),[])
             self.assertTrue(any("80/100" in m.value for m in app.metric))
+            panes={x.proto.id.rsplit("-question-pane-",1)[1]:x for x in app if x.type=="flex_container" and "-question-pane-" in x.proto.id}
+            self.assertEqual(set(panes),{second,"sample-0012"})
+            self.assertTrue(all(x.proto.flex_container.border for x in panes.values()))
+            self.assertEqual(panes[second].get("text_area")[0].key,f"answer-text-{second}")
+            self.assertTrue(any(x.value=="解答履歴" for x in panes[second].get("subheader")))
+            self.assertTrue(any(x.value=="80/100" for x in panes[second].get("metric")))
+            self.assertTrue(any("Answer to the second question only" in x.value for x in panes[second].get("markdown")))
+            self.assertFalse(panes["sample-0012"].get("metric"))
+            self.assertFalse(any("Answer to the second question only" in x.value for x in panes["sample-0012"].get("markdown")))
             # Old /answer URL redirects to the study skill without rendering
             # any standalone answer page.
             from streamlit.util import calc_hash

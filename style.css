@@ -185,6 +185,12 @@ hr { border-color: var(--pf-border); margin: .6rem 0; }
 }
 [data-testid="stForm"] { padding:0; }
 [data-testid="stForm"] [data-testid="stVerticalBlock"] { gap:.5rem; }
+@media(max-width: 760px) {
+  [class*="st-key-reading-set-"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]) {
+    display:grid; grid-template-columns:minmax(0,1fr);
+  }
+  [class*="st-key-reading-set-"] [data-testid="stColumn"] { width:100% !important; }
+}
 
 /* Quiet, consistent native controls. The orange primary is intentionally
    dark-text for contrast; deletion is a secondary, explicitly confirmed action. */

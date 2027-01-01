@@ -9,7 +9,7 @@ import grade1 as g
 from jobs import submit_study_help
 from providers import key_from
 import listening_audio
-from store import timestamp
+from store import study_entry, timestamp
 from writing_ui import prose
 
 
@@ -54,155 +54,196 @@ def playback(ident, transcript, questions):
                 else "Open the transcript if a voice is unavailable."))
 
 
-def choice_review(attempt, items):
-    for i, (item, selected) in enumerate(zip(items, attempt["evaluation"]["choices"]), 1):
-        correct = item["correct"]
-        st.markdown(f'**Question {i} · {"Correct" if selected == correct else "Incorrect"}**')
-        if selected != correct:
-            prose(f'Your choice · {selected}. {item["options"][selected - 1]}')
-        prose(f'Answer · {correct}. {item["options"][correct - 1]}')
-        prose(item["explanation"])
-
-
 def choice_practice(store, q, task):
     ident, skill, ref = q["id"], q["skill"], q["expected"]
     items = ref["items"]
-    listening = task["area"] == "listening"
-    spoken = listening and skill != g.REAL_LIFE
-    if not listening and len(items) > 1:
-        article, answer_panel = st.columns([1.1, 1], gap="large")
-        with article:
+    if task["area"] == "reading":
+        if skill == g.SENTENCE:
             prose(q["body"])
-        with answer_panel:
-            answer_choices(store, q, items, listening)
+            reading_practice(store, q)
+        else:
+            with st.container(key=f"reading-set-{ident}"):
+                article, answer_panel = st.columns([1.1, 1], gap="large")
+                with article:
+                    prose(q["body"])
+                with answer_panel:
+                    reading_practice(store, q)
         return
+
     prose(q["body"])
-    if skill == g.SENTENCE:
-        sentence_practice(store, q)
-        return
-    if listening:
-        if not spoken:
-            prose(items[0]["stem"])
-        playback(ident, ref["transcript"], [item["stem"] for item in items] if spoken else [])
-        with st.expander("Transcript and questions"):
-            prose(ref["transcript"])
-            for item in items:
-                prose(item["stem"])
-    answer_choices(store, q, items, listening)
+    spoken = skill != g.REAL_LIFE
+    if not spoken:
+        prose(items[0]["stem"])
+    playback(ident, ref["transcript"], [item["stem"] for item in items] if spoken else [])
+    with st.expander("Transcript and questions"):
+        prose(ref["transcript"])
+        for item in items:
+            prose(item["stem"])
+    listening_choices(store, q, items)
 
 
-def queue_study_help(store, q, attempt_id, choice, prompt):
+def study_job_id(q, attempt_id, number):
+    return attempt_id if q["skill"] == g.SENTENCE else f"{attempt_id}-{number}"
+
+
+def queue_study_help(store, q, attempt_id, number, choice, prompt):
     state = st.session_state
     pending = state.eiken_work["study_jobs"]
-    if attempt_id not in pending:
-        state.pop(f"study-error-{attempt_id}", None)
-        pending[attempt_id] = submit_study_help(
-            store, q, attempt_id, choice, prompt, store.settings(), key_from(state.nano_key))
+    ident = study_job_id(q, attempt_id, number)
+    if ident not in pending:
+        state.pop(f"study-error-{ident}", None)
+        pending[ident] = submit_study_help(
+            store, q, attempt_id, choice, prompt, store.settings(), key_from(state.nano_key),
+            item_number=number)
 
 
-def save_choices(store, q, selected, prompt=""):
+def save_choices(store, q, selected, prompts=()):
     items = q["expected"]["items"]
     if None in selected:
         st.warning("Choose one option for each question.")
         return
     score = sum(choice == item["correct"] for choice, item in zip(selected, items))
     evaluation = dict(score=score, max_score=len(items), choices=selected)
-    if prompt:
-        evaluation["study_prompt"] = prompt
+    requests = {i: text.strip() for i, text in enumerate(prompts, 1) if text.strip()}
+    if requests:
+        if q["skill"] == g.SENTENCE:
+            evaluation["study_prompt"] = requests[1]
+        else:
+            evaluation["study_items"] = {str(i): {"study_prompt": text} for i, text in requests.items()}
     try:
         attempt_id = store.add_attempt(q["id"], ", ".join(map(str, selected)),
                                        evaluation, "Local", "Answer key")
     except (ValueError, OSError):
         st.error("Could not save your answers. Check the storage directory.")
         return
-    if prompt:
-        queue_study_help(store, q, attempt_id, selected[0], prompt)
-    if q["skill"] != g.SENTENCE:
+    for number, prompt in requests.items():
+        queue_study_help(store, q, attempt_id, number, selected[number - 1], prompt)
+    if g.TASKS[q["skill"]]["area"] == "listening":
         st.session_state["last_checked"] = q["id"]
     st.rerun()
 
 
-def sentence_form(store, q):
-    ident = q["id"]
-    number = len(q["attempts"])
-    options = q["expected"]["items"][0]["options"]
-    with st.form(f"choices-{ident}-{number}", border=False):
-        left, right = st.columns([1, 1.3], gap="medium")
-        with left:
-            selection = st.radio("Try again" if number else "Your answer", [1, 2, 3, 4], index=None,
-                                 format_func=lambda n: f"{n}. {options[n - 1]}",
-                                 key=f"choice-{ident}-{number}-1")
-        with right:
-            prompt = st.text_area("Ask AI about this sentence (optional)", height=100, max_chars=2000,
-                                  placeholder="For example, why does this word fit better than the others?",
-                                  key=f"study-prompt-{ident}-{number}")
-            st.caption("Only your choice affects the score. Leave this blank to skip AI help.")
-        submit = st.form_submit_button("Check again" if number else "Check answer", type="primary",
-                                       key=f"check-{ident}-{number}", icon=":material/check_circle:")
+def options_for(q, number, label):
+    options = q["expected"]["items"][number - 1]["options"]
+    return st.radio(label, [1, 2, 3, 4], index=None, format_func=lambda n: f"{n}. {options[n - 1]}",
+                    key=f'choice-{q["id"]}-{len(q["attempts"])}-{number}')
+
+
+def study_box(subject, placeholder, key):
+    return st.text_area(f"Ask AI about {subject} (optional)", height=100, max_chars=2000,
+                        placeholder=placeholder, key=key)
+
+
+def reading_form(store, q):
+    ident, skill = q["id"], q["skill"]
+    count = len(q["attempts"])
+    prompt_key = f"study-prompt-{ident}-{count}"
+    selected, prompts = [], []
+    with st.form(f"choices-{ident}-{count}", border=False):
+        if skill == g.SENTENCE:
+            left, right = st.columns([1, 1.3], gap="medium")
+            with left:
+                selected.append(options_for(q, 1, "Try again" if count else "Your answer"))
+            with right:
+                prompts.append(study_box("this sentence", "Why does this word fit better than the others?", prompt_key))
+                st.caption("Only your choice affects the score. Leave this blank to skip AI help.")
+            label = "Check answer"
+        else:
+            if count:
+                st.markdown("**Try again**")
+            st.caption("Only your choices affect the score. Each filled box requests a separate AI explanation.")
+            for number, item in enumerate(q["expected"]["items"], 1):
+                if number > 1:
+                    st.divider()
+                if skill == g.GAPS:
+                    title = f"Gap {number}"
+                    example = "Which clues around the gap point to the answer?"
+                else:
+                    title = f"Question {number}"
+                    example = "Which part of the passage supports the answer?"
+                    prose(item["stem"])
+                selected.append(options_for(q, number, title))
+                prompts.append(study_box(title.lower(), example, f"{prompt_key}-{number}"))
+            label = "Check answers"
+        submit = st.form_submit_button("Check again" if count else label, type="primary",
+                                       key=f"check-{ident}-{count}", icon=":material/check_circle:")
     if submit:
-        save_choices(store, q, [selection], prompt.strip())
+        save_choices(store, q, selected, prompts)
 
 
-def sentence_review(store, q, attempt):
-    evaluation = attempt["evaluation"]
-    item = q["expected"]["items"][0]
-    selected = evaluation["choices"][0]
-    answer = item["correct"]
-    if selected != answer:
-        prose(f'Your choice · {selected}. {item["options"][selected - 1]}')
-    prose(f'Correct answer · {answer}. {item["options"][answer - 1]}')
-    prose(item["explanation"])
-    prompt = evaluation.get("study_prompt")
+def show_study_help(store, q, attempt, number, selected):
+    entry = study_entry(attempt["evaluation"], number)
+    prompt = entry.get("study_prompt")
     if not prompt:
         return
-    ident = attempt["id"]
+    ident = study_job_id(q, attempt["id"], number)
     st.markdown("**Your study question**")
     prose(prompt)
-    if evaluation.get("study_response"):
+    if entry.get("study_response"):
         st.markdown("**AI explanation**")
-        prose(evaluation["study_response"])
-        st.caption(f'{evaluation["study_provider"]} · {evaluation["study_model"]}')
+        prose(entry["study_response"])
+        st.caption(f'{entry["study_provider"]} · {entry["study_model"]}')
     elif ident in st.session_state.eiken_work["study_jobs"]:
         st.caption("Preparing your explanation…")
     else:
         error = st.session_state.get(f"study-error-{ident}", "The explanation is unavailable.")
         st.warning(f"{error} Your score is saved.")
         if st.button("Retry explanation", key=f"retry-study-{ident}", icon=":material/refresh:"):
-            queue_study_help(store, q, ident, selected, prompt)
+            queue_study_help(store, q, attempt["id"], number, selected, prompt)
             st.rerun()
 
 
-def sentence_practice(store, q):
+def choice_review(store, q, attempt):
+    skill = q["skill"]
+    items = q["expected"]["items"]
+    for number, (item, selected) in enumerate(zip(items, attempt["evaluation"]["choices"]), 1):
+        answer = item["correct"]
+        if skill != g.SENTENCE:
+            label = "Gap" if skill == g.GAPS else "Question"
+            status = "Correct" if selected == answer else "Incorrect"
+            st.markdown(f"**{label} {number} · {status}**")
+            if skill in (g.PASSAGE, g.EXTENDED):
+                prose(item["stem"])
+        if selected != answer:
+            prose(f'Your choice · {selected}. {item["options"][selected - 1]}')
+        prose(f'Correct answer · {answer}. {item["options"][answer - 1]}')
+        prose(item["explanation"])
+        if g.TASKS[skill]["area"] == "reading":
+            show_study_help(store, q, attempt, number, selected)
+
+
+def reading_practice(store, q):
     attempts = q["attempts"]
     if not attempts:
-        sentence_form(store, q)
+        reading_form(store, q)
         return
+    sentence = q["skill"] == g.SENTENCE
     for i, attempt in enumerate(attempts):
-        status = "Correct" if attempt["score"] else "Incorrect"
+        if sentence:
+            status = "Correct" if attempt["score"] else "Incorrect"
+        else:
+            status = f'{attempt["score"]}/{len(q["expected"]["items"])} correct'
         title = f'Attempt {len(attempts) - i} · {status} · {timestamp(attempt["created"])} JST'
         if i == 0:
             with st.container(border=True, key=f'attempt-pane-{attempt["id"]}'):
-                st.markdown(f"**{title}**")
-                sentence_review(store, q, attempt)
-                st.divider()
-                sentence_form(store, q)
+                if sentence:
+                    st.markdown(f"**{title}**")
+                    choice_review(store, q, attempt)
+                    st.divider()
+                else:
+                    with st.expander(title, expanded=True, key=f'result-{attempt["id"]}'):
+                        choice_review(store, q, attempt)
+                reading_form(store, q)
         else:
             with st.expander(title, key=f'past-attempt-{attempt["id"]}'):
-                sentence_review(store, q, attempt)
+                choice_review(store, q, attempt)
 
 
-def answer_choices(store, q, items, listening):
-    ident, skill = q["id"], q["skill"]
+def listening_choices(store, q, items):
+    ident = q["id"]
     attempts = q["attempts"]
-    selected = []
     with st.form(f"choices-{ident}-{len(attempts)}", border=False):
-        for number, item in enumerate(items, 1):
-            if not listening and skill != g.GAPS:
-                prose(item["stem"])
-            label = "Gap" if skill == g.GAPS else "Question"
-            selected.append(st.radio(f"{label} {number}", [1, 2, 3, 4], index=None,
-                                     format_func=lambda n, row=item: f'{n}. {row["options"][n - 1]}',
-                                     key=f"choice-{ident}-{len(attempts)}-{number}"))
+        selected = [options_for(q, i, f"Question {i}") for i in range(1, len(items) + 1)]
         submit = st.form_submit_button("Check answers", type="primary", icon=":material/check_circle:")
     if submit:
         save_choices(store, q, selected)
@@ -215,7 +256,7 @@ def answer_choices(store, q, items, listening):
             label = (f'Attempt {len(attempts) - index} · {attempt["score"]}/{len(items)} correct'
                      f' · {timestamp(attempt["created"])} JST')
             with st.expander(label, expanded=latest and index == 0):
-                choice_review(attempt, items)
+                choice_review(store, q, attempt)
 
 
 def timer(key, phases):

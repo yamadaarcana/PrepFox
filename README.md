@@ -15,7 +15,9 @@ Every format includes an original practice set that works without an AI account.
 
 Reading and listening answers are checked against the saved key. The player uses browser speech synthesis. On Linux x86-64 and ARM64, **Use server audio** switches to an offline eSpeak NG reader. A transcript is available for every listening set. Browser voice availability and quality vary by device.
 
-For **Sentence completion**, select one of four options and choose **Check answer**. Leave the text box blank to practice offline. If you enter a study question, PrepFox saves the score first, then sends the sentence, options, selected answer, key, explanation and your question to the review model. The AI reply cannot change the score. The question and reply are saved with that attempt. **Check again** starts a new attempt from the latest answer pane. If the AI request fails, **Retry explanation** keeps the original attempt and score.
+In **Sentence completion**, **Gap fill**, **Passage Q&A** and **Extended passage Q&A**, each item has four choices and its own optional study box. Select one answer per item, then check the set. Leave all boxes blank to practice offline.
+
+PrepFox saves the score first. Each filled box sends a separate request to the review model with the sentence or passage, the relevant item and options, your selection, the answer key, the explanation and your study question. Replies appear under the matching items and cannot change the score. **Check again** starts a new attempt inside the latest answer pane. If a request fails, **Retry explanation** retries only that item and keeps the original attempt and score.
 
 Speaking is self-reviewed. Recording requires microphone permission and HTTPS or localhost. Recordings can be replayed in the session. **Log speaking practice** saves the topic and optional notes without an audio file or a numeric grade.
 

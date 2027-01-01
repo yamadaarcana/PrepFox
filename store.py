@@ -25,6 +25,14 @@ def timestamp(value):
 def in_scope(skill, prefix):
     return not prefix or skill == prefix or skill.startswith(prefix+".")
 
+
+def study_entry(evaluation, item_number):
+    """Preserve the original single-sentence record and index passage help by item."""
+    if item_number == 1 and len(evaluation.get("choices", [])) == 1:
+        return evaluation
+    return evaluation.get("study_items", {}).get(str(item_number), {})
+
+
 def initial_data(exam="aws"):
     if exam == "eiken":
         from eiken import SAMPLES
@@ -219,14 +227,14 @@ class Store:
             d["attempts"].append(dict(id=attempt_id,question_id=ident,answer=answer,score=evaluation["score"],evaluation=evaluation,provider=provider,model=model,created=now()))
         return attempt_id
 
-    def save_study_response(self, question_id, attempt_id, response, provider, model):
-        """Attach help only to its original attempt, even after retries or deletion."""
+    def save_study_response(self, question_id, attempt_id, response, provider, model, *, item_number=1):
+        """Merge each reply into the original item, even when others finish out of order."""
         with self.transaction() as data:
             for attempt in data["attempts"]:
                 if attempt["id"] == attempt_id and attempt["question_id"] == question_id:
-                    evaluation = attempt["evaluation"]
-                    if evaluation.get("study_prompt") and not evaluation.get("study_response"):
-                        evaluation.update(study_response=response, study_provider=provider, study_model=model)
+                    entry = study_entry(attempt["evaluation"], item_number)
+                    if entry.get("study_prompt") and not entry.get("study_response"):
+                        entry.update(study_response=response, study_provider=provider, study_model=model)
                     return
 
     def delete_question(self, ident):

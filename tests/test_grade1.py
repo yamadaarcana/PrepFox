@@ -118,6 +118,7 @@ class Grade1Test(unittest.TestCase):
                     self.follow(app, task["title"])
                     self.assertEqual(app.query_params["q"], "sample-" + task["id"])
                     if area in ("reading", "listening"):
+                        self.assertEqual(len(app.text_area), task["size"] if area == "reading" else 0)
                         self.assertEqual(len(app.radio), task["size"])
                         self.assertTrue(all(len(r.options) == 4 for r in app.radio))
                     elif area == "writing":
@@ -190,12 +191,6 @@ class Grade1Test(unittest.TestCase):
         store = Store(exam="eiken")
         ident = app.query_params["q"]
 
-        def finish():
-            jobs = app.session_state["eiken_work"]["study_jobs"]
-            self.assertFalse(wait(list(jobs.values()), timeout=5).not_done)
-            app.run()
-            self.assertFalse(app.exception)
-
         app.radio[0].set_value(1)
         next(b for b in app.button if b.label == "Check answer").click().run()
         first, = store.attempts(ident)
@@ -203,14 +198,14 @@ class Grade1Test(unittest.TestCase):
         app.text_area[0].input("Give a synonym.")
         with patch("learning.ask", side_effect=ProviderError("Offline")):
             next(b for b in app.button if b.label == "Check again").click().run()
-            finish()
+            self.finish_study_help(app)
         attempt, previous = store.attempts(ident)
         self.assertEqual(first, previous)
         self.assertEqual(attempt["score"], 1)
         self.assertTrue(any("score is saved" in w.value for w in app.warning))
         with patch("learning.ask", return_value={"response": "Ease."}):
             app.button(key="retry-study-" + attempt["id"]).click().run()
-            finish()
+            self.finish_study_help(app)
         updated, previous = store.attempts(ident)
         self.assertEqual(first, previous)
         self.assertEqual(updated["id"], attempt["id"])
@@ -219,6 +214,101 @@ class Grade1Test(unittest.TestCase):
         store.delete_question(ident)
         store.save_study_response(ident, attempt["id"], "Late reply", "ChatGPT", "test")
         self.assertFalse(store.attempts(ident))
+
+    def finish_study_help(self, app):
+        jobs = app.session_state["eiken_work"]["study_jobs"]
+        self.assertFalse(wait(list(jobs.values()), timeout=5).not_done)
+        app.run()
+        self.assertFalse(app.exception)
+
+    def test_passage_help_is_scoped_to_each_item_and_attempt(self):
+        store = Store(exam="eiken")
+        for skill in (g.GAPS, g.PASSAGE, g.EXTENDED):
+            with self.subTest(skill=skill):
+                app = self.open(skill)
+                ident = app.query_params["q"]
+                sample = SAMPLES[skill]
+                items = sample["items"]
+                size = len(items)
+                choices = [item["correct"] for item in items]
+                choices[-1] = choices[-1] % 4 + 1
+                for radio, choice in zip(app.radio, choices):
+                    radio.set_value(choice)
+                app.text_area[0].input("Explain the first clue.")
+                app.text_area[1].input("   ")
+                app.text_area[-1].input("Explain my final choice.")
+
+                def answer(provider, model, system, payload, key, **kwargs):
+                    return {"response": f'Reply for {payload["item_number"]}', "score": 0}
+
+                with patch("learning.ask", side_effect=answer) as ask:
+                    next(b for b in app.button if b.label == "Check answers").click().run()
+                    self.finish_study_help(app)
+                self.assertEqual(ask.call_count, 2)
+                payloads = {call.args[3]["item_number"]: call.args[3] for call in ask.call_args_list}
+                self.assertEqual(set(payloads), {1, size})
+                first, = store.attempts(ident)
+                self.assertEqual(first["score"], size - 1)
+                entries = first["evaluation"]["study_items"]
+                self.assertEqual(set(entries), {"1", str(size)})
+                for i, text in [(1, "Explain the first clue."), (size, "Explain my final choice.")]:
+                    payload = payloads[i]
+                    self.assertEqual(payload["skill"]["id"], skill)
+                    self.assertEqual(payload["passage"], sample["question"])
+                    self.assertEqual(payload["stem"], items[i-1]["stem"])
+                    self.assertEqual(payload["options"], items[i-1]["options"])
+                    self.assertEqual(payload["correct_option"], items[i-1]["correct"])
+                    self.assertEqual(payload["selected_option"], choices[i-1])
+                    self.assertEqual(payload["study_prompt"], text)
+                    self.assertEqual(entries[str(i)]["study_prompt"], text)
+                    self.assertEqual(entries[str(i)]["study_response"], f"Reply for {i}")
+
+                latest = next(x for x in app.get("flex_container")
+                              if x.proto.id.endswith("-attempt-pane-" + first["id"]))
+                self.assertEqual(len(latest.get("radio")), size)
+                self.assertEqual(len(latest.get("text_area")), size)
+                self.assertTrue(all(not box.value for box in app.text_area))
+                self.assertTrue(all(r.value is None and len(r.options) == 4 for r in app.radio))
+                for radio, item in zip(app.radio, items):
+                    radio.set_value(item["correct"])
+                with patch("learning.ask") as ask:
+                    next(b for b in app.button if b.label == "Check again").click().run()
+                    self.assertFalse(app.exception)
+                    ask.assert_not_called()
+                latest, previous = store.attempts(ident)
+                self.assertEqual(latest["score"], size)
+                self.assertNotIn("study_items", latest["evaluation"])
+                self.assertEqual(previous, first)
+
+    def test_retry_one_passage_explanation_keeps_other_replies_and_score(self):
+        app = self.open(g.PASSAGE)
+        ident = app.query_params["q"]
+        store = Store(exam="eiken")
+        for radio in app.radio:
+            radio.set_value(1)
+        app.text_area[0].input("Explain this.")
+        app.text_area[1].input("Give evidence.")
+
+        def answer(provider, model, system, payload, key, **kwargs):
+            if payload["item_number"] == 2:
+                raise ProviderError("Offline")
+            return {"response": "First explanation."}
+
+        with patch("learning.ask", side_effect=answer):
+            next(b for b in app.button if b.label == "Check answers").click().run()
+            self.finish_study_help(app)
+        original, = store.attempts(ident)
+        self.assertNotIn("study_response", original["evaluation"]["study_items"]["2"])
+        with patch("learning.ask", return_value={"response": "Second explanation."}) as ask:
+            next(b for b in app.button if b.label == "Retry explanation").click().run()
+            self.finish_study_help(app)
+            ask.assert_called_once()
+            self.assertEqual(ask.call_args.args[3]["item_number"], 2)
+        updated, = store.attempts(ident)
+        self.assertEqual((updated["id"], updated["score"]), (original["id"], original["score"]))
+        entries = updated["evaluation"]["study_items"]
+        self.assertEqual(entries["1"]["study_response"], "First explanation.")
+        self.assertEqual(entries["2"]["study_response"], "Second explanation.")
 
     def test_generation_renders_all_questions_and_releases_controls(self):
         app = self.open(g.SENTENCE)

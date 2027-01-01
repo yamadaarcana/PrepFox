@@ -49,9 +49,9 @@ class Batch:
                 self.current.cancel()
 
     def _run(self, store, prefs, key):
-        writing = store.exam == "eiken"
-        skills = eiken.TASKS if writing else SKILLS
-        candidates = ([self.scope] if self.scope else list(skills)) if writing else skill_ids(self.scope)
+        is_eiken = store.exam == "eiken"
+        skills = eiken.TASKS if is_eiken else SKILLS
+        candidates = ([self.scope] if self.scope else list(skills)) if is_eiken else skill_ids(self.scope)
         for _ in range(self.total):
             if self.cancelled:
                 return
@@ -82,6 +82,6 @@ class Batch:
             except CancelledError:
                 return
             except ProviderError as exc:
-                self.errors.append(eiken.error_message(exc) if writing else str(exc))
+                self.errors.append(eiken.error_message(exc) if is_eiken else str(exc))
             except Exception:
-                self.errors.append("Could not generate or save the prompt." if writing else "問題の生成または保存に失敗しました。")
+                self.errors.append("Could not generate or save the prompt." if is_eiken else "問題の生成または保存に失敗しました。")

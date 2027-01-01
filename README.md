@@ -1,19 +1,27 @@
 # PrepFox
 
-## EIKEN Grade 1 writing
+## EIKEN Grade 1
 
-On the `development` branch, choose **EIKEN Grade 1** in the header or open [writing practice](http://127.0.0.1:8504/?exam=eiken). Existing AWS links still open AWS. Both writing tasks include an original sample prompt and a sample answer for practice without an AI connection.
+On the `development` branch, choose **EIKEN Grade 1** in the header or open the [exam overview](http://127.0.0.1:8504/?exam=eiken). The overview shows both stages, timings, item counts on the full exam and response formats. Choose a skill area, then a task, or open a task directly. Use the breadcrumbs to return to the task list.
 
-| Task | What to write | Target |
-| --- | --- | --- |
-| Part 4 · Summary | Summarize the article in your own words, preserving the main argument and qualifications. | 90–110 words |
-| Part 5 · Essay | Develop a position with three supporting reasons, an introduction and a conclusion. | 200–240 words |
+Every format includes an original practice set that works without an AI account. A set covers one text, recording, writing prompt or speaking activity. The two reading passage lengths have separate links.
 
-**Generate prompt** creates one to five new exercises for the selected task. Find saved prompts under **History** or use **Older** and **Newer**. A draft stays with its prompt during the current session. Save a copy before refreshing the browser or stopping the server. The live counter treats contractions and hyphenated words as single words.
+| Skill area | Practice |
+| --- | --- |
+| Reading | Complete a sentence, fill three gaps, or answer three or four passage questions. Each item has four choices and an explanation. |
+| Writing | Summarize an article in 90–110 words or support an opinion with three reasons in a 200–240 word essay. |
+| Listening | Listen to a conversation, talk, real-life announcement or interview. For real-life listening, read the situation and question first. |
+| Speaking | Try a one-minute conversation, choose one of five speech topics, prepare for one minute, speak for two and practice a four-minute discussion. |
+
+Reading and listening answers are checked against the saved key. The player uses browser speech synthesis. On Linux x86-64 and ARM64, **Use server audio** switches to an offline eSpeak NG reader. A transcript is available for every listening set. Browser voice availability and quality vary by device.
+
+Speaking is self-reviewed. Recording requires microphone permission and HTTPS or localhost. Recordings can be replayed in the session. **Log speaking practice** saves the topic and optional notes without an audio file or a numeric grade.
+
+**Generate prompt** creates one to five new exercises for the selected task. Find saved prompts under **History** or use **Older** and **Newer**. Writing drafts stay with their prompts during the current session. Save a copy before refreshing the browser or stopping the server. The live counter treats contractions and hyphenated words as single words.
 
 Choose the generation and review models in **Settings**. **Review my writing** sends your answer and prompt to the selected provider. AI requests can use credits and malformed replies may trigger one retry. You can request feedback outside the target length. Each review includes a model response and four practice scores for content, organization, vocabulary and grammar. Each category is worth up to 8 points. The total out of 32 is an unofficial practice measure and does not predict a CSE score or exam result.
 
-EIKEN stores prompts, saved reviews, bookmarks and model choices in `.prepfox/eiken-grade1.json` and diagnostics in `.prepfox/eiken-grade1-ai.jsonl`. Both files respect `PREPFOX_DATA_DIR`. AWS continues using `study.json` and `ai.jsonl` without migration. Back up the entire data directory with the server stopped. Keep it out of Git.
+Existing writing records and deep links remain valid. The first launch adds the new sample sets once. EIKEN stores prompts, attempts, saved reviews, bookmarks and model choices in `.prepfox/eiken-grade1.json` and diagnostics in `.prepfox/eiken-grade1-ai.jsonl`. Both files respect `PREPFOX_DATA_DIR`. AWS continues using `study.json` and `ai.jsonl` without migration. Back up the entire data directory with the server stopped. Keep it out of Git.
 
 See the [EIKEN Grade 1 test format](https://www.eiken.or.jp/eiken/en/grades/grade_1/), [exam materials](https://www.eiken.or.jp/eiken/exam/grade_1/index.html) and [writing criteria](https://www.eiken.or.jp/eiken/exam/2016scoring_w_info.html).
 

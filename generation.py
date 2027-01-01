@@ -9,6 +9,7 @@ import time
 from concurrent.futures import Future, CancelledError
 from pathlib import Path
 
+import grade1
 from providers import ProviderError
 
 
@@ -85,7 +86,13 @@ class GenerationJob:
             if "error" in output:
                 raise ProviderError(output["error"], output.get("code", "provider_error"))
             question, reference = output["question"], output["reference"]
-            if not isinstance(question, str) or not question.strip() or not isinstance(reference, str) or not reference.strip():
+            if not isinstance(question, str) or not question.strip():
+                raise ValueError()
+            if self.skill_id in grade1.SPECS:
+                if not isinstance(reference, dict) or "question" in reference:
+                    raise ValueError()
+                question, reference = grade1.validate(self.skill_id, dict(question=question, **reference))
+            elif not isinstance(reference, str) or not reference.strip():
                 raise ValueError()
             self.future.set_result((question, reference))
         except CancelledError:

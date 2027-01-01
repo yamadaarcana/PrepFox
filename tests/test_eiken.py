@@ -34,8 +34,10 @@ class WritingTest(unittest.TestCase):
         self.assertEqual(eiken.word_count("One, two… it's high-quality. We’ll go!"), 6)
         self.assertEqual(eiken.word_count("  ... "), 0)
         self.assertFalse((self.store.path.parent / "study.json").exists())
-        self.assertEqual(len(self.store.questions()), 2)
+        self.assertEqual({q["skill"] for q in self.store.questions()}, set(eiken.TASKS))
         for q in self.store.questions():
+            if q["skill"] not in eiken.SAMPLES:
+                continue
             low, high = eiken.TASKS[q["skill"]]["words"]
             self.assertTrue(low <= eiken.word_count(q["expected"]) <= high)
             self.assertEqual(q["number"], 1)
@@ -128,7 +130,8 @@ class WritingTest(unittest.TestCase):
 
     def test_summary_review_draft_recovery_and_navigation(self):
         app = self.app()
-        self.follow(app, "Practice summary")
+        self.follow(app, "Writing")
+        self.follow(app, "English Summary")
         ident = self.store.questions(eiken.SUMMARY)[0]["id"]
         self.assertEqual(app.query_params["q"], ident)
         app.button(key=f"bookmark-{ident}").click().run()
@@ -154,14 +157,15 @@ class WritingTest(unittest.TestCase):
         self.follow(app, "Activity")
         self.assertTrue(any("Attempts 1" in c.value for c in app.caption))
         self.follow(app, "Logs")
-        self.assertEqual(set(app.dataframe[0].value["Task"]), {"Part 4 · Summary"})
+        self.assertEqual(set(app.dataframe[0].value["Task"]), {"Writing · English Summary"})
         self.follow(app, "Settings")
         self.assertFalse(app.radio)
         self.assertFalse((self.store.path.parent / "study.json").exists())
 
     def test_batch_keeps_essay_draft_on_original_prompt(self):
         app = self.app()
-        self.follow(app, "Practice essay")
+        self.follow(app, "Writing")
+        self.follow(app, "English Composition")
         ident = app.query_params["q"]
         app.text_area[0].input("Writing in progress.").run()
         app.selectbox(key=f"quantity-{eiken.ESSAY}").select(2).run()
@@ -185,7 +189,8 @@ class WritingTest(unittest.TestCase):
 
     def test_switching_exams_clears_scope_and_preserves_aws(self):
         app = self.app()
-        self.follow(app, "Practice essay")
+        self.follow(app, "Writing")
+        self.follow(app, "English Composition")
         app.get("button_group")[0].select("aws").run()
         self.assertFalse(app.exception)
         self.assertEqual(app.query_params, {})
@@ -193,4 +198,4 @@ class WritingTest(unittest.TestCase):
         app.get("button_group")[0].select("eiken").run()
         self.assertFalse(app.exception)
         self.assertEqual(app.query_params, {"exam": "eiken"})
-        self.assertTrue(any(h.value == "Grade 1 writing" for h in app.header))
+        self.assertTrue(any(h.value == "Overview of test structure" for h in app.header))

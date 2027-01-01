@@ -1,22 +1,12 @@
-"""Grade 1 writing tasks, original samples and AI contracts for PrepFox."""
+"""Grade 1 practice, writing samples and AI contracts for PrepFox."""
 import re
 
 from learning import GENERATION_SCHEMA, object_schema, request_json, required_text, validate_evaluation
 from providers import ProviderError, ResponseFormatError
 
-GUIDE = "https://www.eiken.or.jp/eiken/en/grades/grade_1/"
-SUMMARY = "eiken1.summary"
-ESSAY = "eiken1.essay"
-TASKS = {
-    SUMMARY: dict(id=SUMMARY, part=4, title="Summary", words=(90, 110),
-                  instruction="Summarize the article in your own words. Include the main ideas and leave out your opinion.",
-                  criteria="Cover the central issue, the proposed response and its limitations accurately. "
-                           "Paraphrase, preserve the author's perspective and add no personal opinions or outside claims."),
-    ESSAY: dict(id=ESSAY, part=5, title="Essay", words=(200, 240),
-                instruction="State your position and support it with three reasons. Include an introduction, a body and a conclusion.",
-                criteria="Accept either position. Look for a clear thesis, three distinct reasons developed with "
-                         "evidence or examples, logical transitions and a conclusion consistent with the thesis."),
-}
+import grade1
+from grade1 import GUIDE, ESSAY, SUMMARY, TASKS
+
 RUBRIC = {"content": 8, "organization": 8, "vocabulary": 8, "grammar": 8}
 MAX_SCORE = sum(RUBRIC.values())
 EVALUATION_SCHEMA = object_schema({
@@ -77,6 +67,8 @@ def _model_answer(text, task):
 
 def generate(skill, provider, model, key="", previous=(), difficulty=None, *, question_id=None):
     task = TASKS[skill["id"]]
+    if task["area"] != "writing":
+        return grade1.generate(task, provider, model, key, previous, question_id)
     summary = task["id"] == SUMMARY
     source = (
         "Write an original 280–330 word, three-paragraph informational article on a public issue. "

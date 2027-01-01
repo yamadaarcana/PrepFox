@@ -55,7 +55,27 @@ class Store:
         with self.transaction() as data:
             if self.exam == "aws":
                 self._localize_samples(data)
+            elif not data.get("grade1_formats"):
+                self._add_grade1_formats(data)
             self._number_questions(data)
+
+    @staticmethod
+    def _add_grade1_formats(data):
+        """Seed only the new formats once, including for writing-only installations."""
+        from grade1 import validate
+        from grade1_samples import SAMPLES
+
+        known = {q["skill"] for q in data["questions"]} | set(data.get("deleted_number_max", {}))
+        added = []
+        for skill, sample in SAMPLES.items():
+            if skill in known:
+                continue
+            body, expected = validate(skill, sample)
+            added.append(dict(id=f"sample-{skill}", skill=skill, body=body, expected=expected,
+                              provider="Sample", model="Original practice", created=now(),
+                              bookmarked=False, difficulty=DEFAULT_DIFFICULTY, number=1))
+        data["questions"][:0] = added
+        data["grade1_formats"] = 1
 
     @staticmethod
     def _localize_samples(data):
@@ -212,12 +232,25 @@ class Store:
             questions=[q for q in d["questions"] if in_scope(q["skill"],prefix)]
             by_id={q["id"]:q for q in questions}
             attempts=[a for a in d["attempts"] if a["question_id"] in by_id]
-            latest={}
-            for a in attempts: latest[a["question_id"]]=a
-            by_skill={}
-            for ident,a in latest.items(): by_skill.setdefault(by_id[ident]["skill"],[]).append(a["score"])
-            averages=[sum(v)/len(v) for v in by_skill.values()]
-            return dict(questions=len(questions), attempts=len(attempts), average_score=round(sum(a["score"] for a in attempts)/len(attempts),1) if attempts else None, mastery=round(sum(averages)/len(averages)) if averages else None,covered=len(averages),total=total_skills)
+            # Self-reviewed speaking has no numeric grade. Avoid mixing raw
+            # writing points with scores from differently sized choice sets.
+            scored = [a for a in attempts if a["score"] is not None]
+            scales = {a["evaluation"].get("max_score", 32 if self.exam == "eiken" else 100)
+                      for a in scored}
+            latest = {a["question_id"]: a for a in attempts}
+            by_skill = {}
+            for ident, attempt in latest.items():
+                scores = by_skill.setdefault(by_id[ident]["skill"], [])
+                if attempt["score"] is not None:
+                    scores.append(attempt["score"])
+            average = mastery = None
+            if len(scales) == 1:
+                average = round(sum(a["score"] for a in scored) / len(scored), 1)
+                averages = [sum(v) / len(v) for v in by_skill.values() if v]
+                if averages:
+                    mastery = round(sum(averages) / len(averages))
+            return dict(questions=len(questions), attempts=len(attempts), average_score=average,
+                        mastery=mastery, covered=len(by_skill), total=total_skills)
 
     def settings(self):
         with self.transaction(False) as d:

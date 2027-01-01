@@ -6,7 +6,8 @@ from html import escape
 from pathlib import Path
 import streamlit as st
 import eiken
-import writing_ui
+import grade1
+import eiken_ui
 from learning import RUBRIC, RUBRIC_LABELS
 from jobs import Batch, submit_grade
 from diagnostics import read_logs
@@ -19,12 +20,12 @@ st.set_page_config(page_title="PrepFox", page_icon="🦊", layout="wide")
 # Keep presentation separate from routing and learning logic.
 st.markdown("<style>" + Path(__file__).with_name("style.css").read_text(encoding="utf-8") + "</style>",
             unsafe_allow_html=True)
-writing = st.query_params.get("exam") == "eiken"
-exam = "eiken" if writing else "aws"
-SKILLS = eiken.TASKS if writing else AWS_SKILLS
+is_eiken = st.query_params.get("exam") == "eiken"
+exam = "eiken" if is_eiken else "aws"
+SKILLS = eiken.TASKS if is_eiken else AWS_SKILLS
 
 def ui(aws, english):
-    return english if writing else aws
+    return english if is_eiken else aws
 
 try:
     store=Store(exam=exam)
@@ -34,18 +35,21 @@ except (OSError, ValueError):
     st.stop()
 
 s=st.session_state
-work=s.setdefault("eiken_work", {}) if writing else s
+work=s.setdefault("eiken_work", {}) if is_eiken else s
 for key,value in {"nano_key":"","catalog_chat":list(CODEX_MODELS),"catalog_nano":list(NANO_MODELS)}.items():
     if key not in s: s[key]=value
 prefs=store.settings()
 bookmark_count=len(store.questions(bookmarked=True))
-EXAM_TITLE=ui("AWS 認定ソリューションアーキテクト – プロフェッショナル（SAP-C03）", "EIKEN Grade 1 · Writing")
+EXAM_TITLE=ui("AWS 認定ソリューションアーキテクト – プロフェッショナル（SAP-C03）", "EIKEN Grade 1")
 raw_scope=st.query_params.get("scope","")
-scope=raw_scope if raw_scope in SKILLS or (not writing and raw_scope and skill_ids(raw_scope)) else ""
+if is_eiken:
+    scope = raw_scope if raw_scope in SKILLS or raw_scope in grade1.AREAS else ""
+else:
+    scope = raw_scope if raw_scope in SKILLS or (raw_scope and skill_ids(raw_scope)) else ""
 question_id=st.query_params.get("q","")
 
 def route_params(scope="", question_id=None):
-    return {**({"exam":"eiken"} if writing else {}), **({"scope":scope} if scope else {}), **({"q":question_id} if question_id else {})}
+    return {**({"exam":"eiken"} if is_eiken else {}), **({"scope":scope} if scope else {}), **({"q":question_id} if question_id else {})}
 
 def go(page, scope="", question_id=None):
     st.switch_page(pages[page],query_params=route_params(scope,question_id))
@@ -111,7 +115,7 @@ def background_status():
             try:
                 s[f"graded-{ident}"]=future.result()
             except Exception as exc:
-                message=eiken.error_message(exc) if writing else (str(exc) if isinstance(exc,ProviderError) else "処理に失敗しました。")
+                message=eiken.error_message(exc) if is_eiken else (str(exc) if isinstance(exc,ProviderError) else "処理に失敗しました。")
                 s[f"failed-{ident}"]=(answer,message)
             st.rerun()
     if grades:
@@ -162,8 +166,8 @@ def hierarchy_row(item):
             stats_html(item["id"])
 
 def study():
-    if writing:
-        writing_ui.practice(store, scope, question_id, grades, link, question_actions, bookmark_button, delete_panel)
+    if is_eiken:
+        eiken_ui.practice(store, scope, question_id, grades, link, question_actions, bookmark_button, delete_panel)
         return
     prefix=scope
     breadcrumb(prefix)
@@ -205,7 +209,7 @@ def skill_name(ident):
     if ident not in SKILLS:
         return ident or "—"
     item = SKILLS[ident]
-    return f'Part {item["part"]} · {item["title"]}' if writing else f'{ident} · {item["title"]}'
+    return grade1.label(item) if is_eiken else f'{ident} · {item["title"]}'
 
 
 def question_table(rows, name):
@@ -266,9 +270,12 @@ def render_attempt(attempt, number, older=False):
 
 def questions_page():
     prefix=scope
-    if prefix and not writing:
+    if prefix and not is_eiken:
         breadcrumb(prefix)
-    available=store.question_rows(prefix)
+    if is_eiken and prefix in grade1.AREAS:
+        available=[q for q in store.question_rows() if SKILLS[q["skill"]]["area"] == prefix]
+    else:
+        available=store.question_rows(prefix)
     if not available:
         st.info(ui("この範囲に保存済みの問題はありません。","No saved prompts yet."))
         link("Study",ui("学習","Practice"),prefix)
@@ -441,10 +448,10 @@ def logs_page():
                   "Generation and review requests in JST. Prompts, answers and API keys are excluded."))
     a,b=st.columns(2)
     operation=a.selectbox(ui("処理","Operation"),["all","grading","generation"],
-                          format_func=lambda value:value.title() if writing else {"all":"すべて","grading":"AI による採点","generation":"問題生成"}[value],
+                          format_func=lambda value:value.title() if is_eiken else {"all":"すべて","grading":"AI による採点","generation":"問題生成"}[value],
                           key="logs-operation")
     status=b.selectbox(ui("ステータス","Status"),["all","error","retry","success","started"],
-                       format_func=lambda value:value.title() if writing else {"all":"すべて","error":"エラー","retry":"再試行","success":"成功","started":"開始"}[value],
+                       format_func=lambda value:value.title() if is_eiken else {"all":"すべて","error":"エラー","retry":"再試行","success":"成功","started":"開始"}[value],
                        key="logs-status")
     try:
         records=read_logs(exam)
@@ -478,7 +485,7 @@ def logs_page():
                      "詳細":", ".join(f"{field}={record[field]}" for field in
                                       ("response_chars","json_line","json_column","http_status","exit_code","finish_reason") if field in record),
                      "リクエスト ID":record.get("request_id","")})
-    if writing:
+    if is_eiken:
         headings = ("Time (JST)", "Task", "No.", "Operation", "Status", "Provider", "Model", "Prompt ID",
                     "Attempt", "Duration (ms)", "Error code", "Details", "Request ID")
         rows = [dict(zip(headings, row.values(), strict=True)) for row in rows]
@@ -488,8 +495,8 @@ def logs_page():
 
 def settings_page():
     st.header(ui("設定","Settings"),anchor=False)
-    if writing:
-        st.caption("Grade 1 writing · Your model choices here apply only to EIKEN.")
+    if is_eiken:
+        st.caption("Grade 1 · Your model choices here apply only to EIKEN.")
         values={}
     else:
         st.subheader("問題の難易度",anchor=False)
@@ -509,7 +516,7 @@ def settings_page():
                 try:
                     with st.spinner(ui("モデル一覧を取得中…","Looking up models…")): s[cat_key]=catalog(provider,key_from(s.nano_key))
                     st.success(ui(f'{len(s[cat_key])} 件のモデルを取得しました。利用可否はモデルごとに異なります。',f"Found {len(s[cat_key])} models."))
-                except ProviderError as exc: st.error(eiken.error_message(exc) if writing else str(exc))
+                except ProviderError as exc: st.error(eiken.error_message(exc) if is_eiken else str(exc))
     for (role,title),col in zip([("writer",ui("問題生成モデル","Prompt generation")),("evaluator",ui("採点モデル","Writing review"))],st.columns(2)):
         with col:
             st.subheader(title,anchor=False)
@@ -522,13 +529,13 @@ def settings_page():
     if st.button(ui("設定を保存","Save settings"),type="primary",icon=":material/save:"):
         store.save_settings(values); st.success(ui("設定を保存しました。","Settings saved."))
     with st.expander(ui("学習データ","Practice data"),icon=":material/folder:"):
-        if writing:
+        if is_eiken:
             st.caption("Prompts, bookmarks, reviews and settings are stored separately in eiken-grade1.json.")
         else:
             st.caption("問題、ブックマーク、解答履歴、設定はサーバー上の JSON テキストファイルに保存します。データベースは使用しません。")
             st.caption("保存先：.prepfox/study.json。公開 GitHub リポジトリには学習データや API キーを送信しません。")
         st.download_button(ui("学習データをエクスポート","Export practice data"),data=store.export(),file_name=ui("prepfox-study.json","prepfox-eiken-grade1.json"),mime="application/json",icon=":material/download:")
-        if not writing:
+        if not is_eiken:
             st.caption("学習データの GitHub 同期は、専用の非公開保存先を設定するまで無効です。")
 
 pages={
@@ -574,16 +581,16 @@ if "generation_notice" in work:
     for i,(skill,ident) in enumerate(notice[2],1):
         link("Study",ui(f"問題 {i} · {SKILLS[skill]['title']}",f"Open {SKILLS[skill]['title'].lower()}"),skill,ident)
 page.run()
-guide=eiken.GUIDE if writing else EXAM_URL
-if scope and not writing:
+guide=eiken.GUIDE if is_eiken else EXAM_URL
+if scope and not is_eiken:
     if scope in SKILLS: guide=SKILLS[scope]["url"]
     else:
         domain=next(d for d in DOMAINS if d["id"]==scope.split(".")[0])
         guide=domain["url"] if "." not in scope else next(t for t in domain["tasks"] if t["id"]==scope)["url"]
 st.markdown('<hr class="prepfox-footer-rule">',unsafe_allow_html=True)
-if writing:
+if is_eiken:
     st.markdown(f"[:material/open_in_new: EIKEN Grade 1 guide]({guide})")
-    st.caption("PrepFox · AI practice scores range from 0 to 32. They are unofficial and do not predict a CSE score.")
+    st.caption("PrepFox · Original practice material. Scores are unofficial and do not predict a CSE score.")
 else:
     st.markdown(f"[:material/open_in_new: AWS 公式試験ガイド]({guide})")
     st.caption("PrepFox v0.9.3 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")

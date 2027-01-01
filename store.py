@@ -25,7 +25,24 @@ def timestamp(value):
 def in_scope(skill, prefix):
     return not prefix or skill == prefix or skill.startswith(prefix+".")
 
-def initial_data():
+
+def study_entry(evaluation, item_number=None):
+    """Read set-level study help or a saved per-item entry from earlier versions."""
+    if item_number is None:
+        return evaluation
+    return evaluation.get("study_items", {}).get(str(item_number), {})
+
+
+def initial_data(exam="aws"):
+    if exam == "eiken":
+        from eiken import SAMPLES
+        questions = [
+            dict(id=f"sample-{skill}", skill=skill, body=body, expected=expected,
+                 provider="Sample", model="Original practice", created=now(),
+                 bookmarked=False, difficulty=DEFAULT_DIFFICULTY, number=1)
+            for skill, (body, expected) in SAMPLES.items()
+        ]
+        return {"schema":1, "exam":"eiken", "questions":questions, "attempts":[], "settings":DEFAULTS.copy()}
     questions = []
     for ident, skill, body, expected in [
         ("sample-0012", "1.1.1", "あるオンライン小売企業は、注文の作成、変更、取消イベントを非同期に処理するシステムを AWS 上で運用しています。セール時には通常の約10倍のイベントが発生し、現在は複数のワーカーで処理するため、同じ顧客の注文変更と取消が逆順に処理されることがあります。ワーカーが処理完了の通知を送信する前に停止し、同じ注文の出荷が重複する障害も発生しています。\n\n企業は顧客ごとの順序を維持し、顧客間では処理を並列化したいと考えています。ワーカーの一時停止時にもイベントを失わず、重複出荷を防止する必要があります。メッセージング基盤の運用負荷は最小限に抑えます。どの AWS サービスと処理方式を組み合わせるべきですか。選択理由と障害時の動作も説明してください。", "Amazon SQS FIFO キューを使用し、顧客 ID を MessageGroupId に設定してグループ単位の順序を維持する。複数のグループは並行処理できる。イベント固有 ID を MessageDeduplicationId に使用し、5 分間の送信重複排除を活用する。受信側では処理済みイベント ID を耐久性のあるストアに保存し、条件付き書き込み等で冪等性を確保する。出荷処理にも同じ冪等性キーを渡すなど、外部副作用の二重実行を防ぐ。可視性タイムアウトを処理時間に合わせ、成功後にのみメッセージを削除する。失敗時の再配信と DLQ の運用（順序への影響も含む）を説明する。標準キューは順序保証がないため要件に適さない。"),
@@ -35,15 +52,38 @@ def initial_data():
     return {"schema":1,"questions":questions,"attempts":[],"settings":DEFAULTS.copy()}
 
 class Store:
-    def __init__(self, path=None):
+    def __init__(self, path=None, *, exam="aws"):
+        filename = {"aws":"study.json", "eiken":"eiken-grade1.json"}[exam]
+        self.exam = exam
         base=Path(os.environ.get("PREPFOX_DATA_DIR", Path(__file__).parent / ".prepfox"))
-        self.path=Path(path) if path else base/"study.json"
+        self.path=Path(path) if path else base/filename
         self.path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         self.lock=self.path.with_suffix(self.path.suffix+".lock")
         # Only initialize if absent; never silently replace corrupt data.
         with self.transaction() as data:
-            self._localize_samples(data)
+            if self.exam == "aws":
+                self._localize_samples(data)
+            elif not data.get("grade1_formats"):
+                self._add_grade1_formats(data)
             self._number_questions(data)
+
+    @staticmethod
+    def _add_grade1_formats(data):
+        """Seed only the new formats once, including for writing-only installations."""
+        from grade1 import validate
+        from grade1_samples import SAMPLES
+
+        known = {q["skill"] for q in data["questions"]} | set(data.get("deleted_number_max", {}))
+        added = []
+        for skill, sample in SAMPLES.items():
+            if skill in known:
+                continue
+            body, expected = validate(skill, sample)
+            added.append(dict(id=f"sample-{skill}", skill=skill, body=body, expected=expected,
+                              provider="Sample", model="Original practice", created=now(),
+                              bookmarked=False, difficulty=DEFAULT_DIFFICULTY, number=1))
+        data["questions"][:0] = added
+        data["grade1_formats"] = 1
 
     @staticmethod
     def _localize_samples(data):
@@ -88,9 +128,11 @@ class Store:
         with os.fdopen(fd,"w") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX if write else fcntl.LOCK_SH)
             absent=not self.path.exists()
-            data=initial_data() if absent else json.loads(self.path.read_text(encoding="utf-8"))
+            data=initial_data(self.exam) if absent else json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(data,dict) or data.get("schema")!=1 or not isinstance(data.get("questions"),list) or not isinstance(data.get("attempts"),list) or not isinstance(data.get("settings"),dict):
                 raise ValueError("PrepFox の JSON ファイルが破損しているか、未対応の形式です。バックアップを復元してください。")
+            if data.get("exam", "aws") != self.exam:
+                raise ValueError("This file belongs to a different exam.")
             before=json.dumps(data,ensure_ascii=False,sort_keys=True) if write else None
             yield data
             if write and (absent or before!=json.dumps(data,ensure_ascii=False,sort_keys=True)):
@@ -109,9 +151,19 @@ class Store:
         finally:
             if os.path.exists(name): os.unlink(name)
 
-    def questions(self, prefix="", bookmarked=False):
+    def questions(self, prefix="", bookmarked=False, *, include_attempts=False):
         with self.transaction(False) as d:
-            return sorted([q for q in d["questions"] if in_scope(q["skill"],prefix) and (not bookmarked or q["bookmarked"])],key=lambda q:(datetime.fromisoformat(q["created"]),q["id"]),reverse=True)
+            rows = [q for q in d["questions"] if in_scope(q["skill"], prefix)
+                    and (not bookmarked or q["bookmarked"])]
+            if include_attempts:
+                # One consistent snapshot for all panes, without rereading the file per question.
+                by_id = {q["id"]: q for q in rows}
+                for q in rows:
+                    q["attempts"] = []
+                for attempt in reversed(d["attempts"]):
+                    if attempt["question_id"] in by_id:
+                        by_id[attempt["question_id"]]["attempts"].append(attempt)
+            return sorted(rows, key=lambda q: (datetime.fromisoformat(q["created"]), q["id"]), reverse=True)
 
     def question_rows(self, prefix="", bookmarked=False):
         """One row per question, with its latest saved answer timestamp."""
@@ -175,6 +227,16 @@ class Store:
             d["attempts"].append(dict(id=attempt_id,question_id=ident,answer=answer,score=evaluation["score"],evaluation=evaluation,provider=provider,model=model,created=now()))
         return attempt_id
 
+    def save_study_response(self, question_id, attempt_id, response, provider, model, *, item_number=None):
+        """Attach the reply to the original attempt without changing its score."""
+        with self.transaction() as data:
+            for attempt in data["attempts"]:
+                if attempt["id"] == attempt_id and attempt["question_id"] == question_id:
+                    entry = study_entry(attempt["evaluation"], item_number)
+                    if entry.get("study_prompt") and not entry.get("study_response"):
+                        entry.update(study_response=response, study_provider=provider, study_model=model)
+                    return
+
     def delete_question(self, ident):
         """Atomically delete one question, its bookmark, and every associated attempt."""
         with self.transaction() as d:
@@ -198,12 +260,25 @@ class Store:
             questions=[q for q in d["questions"] if in_scope(q["skill"],prefix)]
             by_id={q["id"]:q for q in questions}
             attempts=[a for a in d["attempts"] if a["question_id"] in by_id]
-            latest={}
-            for a in attempts: latest[a["question_id"]]=a
-            by_skill={}
-            for ident,a in latest.items(): by_skill.setdefault(by_id[ident]["skill"],[]).append(a["score"])
-            averages=[sum(v)/len(v) for v in by_skill.values()]
-            return dict(questions=len(questions), attempts=len(attempts), average_score=round(sum(a["score"] for a in attempts)/len(attempts),1) if attempts else None, mastery=round(sum(averages)/len(averages)) if averages else None,covered=len(averages),total=total_skills)
+            # Self-reviewed speaking has no numeric grade. Avoid mixing raw
+            # writing points with scores from differently sized choice sets.
+            scored = [a for a in attempts if a["score"] is not None]
+            scales = {a["evaluation"].get("max_score", 32 if self.exam == "eiken" else 100)
+                      for a in scored}
+            latest = {a["question_id"]: a for a in attempts}
+            by_skill = {}
+            for ident, attempt in latest.items():
+                scores = by_skill.setdefault(by_id[ident]["skill"], [])
+                if attempt["score"] is not None:
+                    scores.append(attempt["score"])
+            average = mastery = None
+            if len(scales) == 1:
+                average = round(sum(a["score"] for a in scored) / len(scored), 1)
+                averages = [sum(v) / len(v) for v in by_skill.values() if v]
+                if averages:
+                    mastery = round(sum(averages) / len(averages))
+            return dict(questions=len(questions), attempts=len(attempts), average_score=average,
+                        mastery=mastery, covered=len(by_skill), total=total_skills)
 
     def settings(self):
         with self.transaction(False) as d:

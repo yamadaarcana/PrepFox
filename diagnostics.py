@@ -13,14 +13,14 @@ _META = {"request_id", "operation", "provider", "model", "skill_id", "question_i
          "attempt", "status", "duration_ms", "code", "response_chars", "json_line",
          "json_column", "http_status", "exit_code", "finish_reason"}
 
-def log_path():
+def log_path(exam="aws"):
     base = Path(os.environ.get("PREPFOX_DATA_DIR", Path(__file__).parent / ".prepfox"))
-    return base / "ai.jsonl"
+    return base / ("eiken-grade1-ai.jsonl" if exam == "eiken" else "ai.jsonl")
 
 def log_event(*, secret="", **fields):
     """Best-effort diagnostics: never log prompts, raw replies, keys or stderr."""
     try:
-        path = log_path()
+        path = log_path("eiken" if str(fields.get("skill_id")).startswith("eiken1.") else "aws")
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         record = {"created": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         secrets = [value for value in (secret, os.environ.get("NANOGPT_API_KEY", "")) if value]
@@ -77,8 +77,8 @@ def log_event(*, secret="", **fields):
         return False
     return True
 
-def read_logs():
-    path = log_path()
+def read_logs(exam="aws"):
+    path = log_path(exam)
     try:
         if not path.exists():
             return []

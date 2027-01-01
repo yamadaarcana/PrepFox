@@ -4,6 +4,7 @@ import threading
 import uuid
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 
+import eiken
 import learning
 from diagnostics import log_event
 from generation import GenerationJob
@@ -16,7 +17,8 @@ _graders = ThreadPoolExecutor(max_workers=4, thread_name_prefix="grade")
 def submit_grade(store, question, answer, provider, model, key):
     def grade():
         try:
-            result = learning.evaluate(question, answer, SKILLS[question["skill"]], provider, model, key)
+            evaluator, skills = (eiken.evaluate, eiken.TASKS) if store.exam == "eiken" else (learning.evaluate, SKILLS)
+            result = evaluator(question, answer, skills[question["skill"]], provider, model, key)
             store.add_attempt(question["id"], answer, result, provider, model)
             return result["score"]
         except ProviderError:
@@ -27,6 +29,28 @@ def submit_grade(store, question, answer, provider, model, key):
                       status="error", code="processing_or_storage_error")
             raise
     return _graders.submit(grade)
+
+
+def submit_study_help(store, question, attempt_id, choices, prompt, prefs, key, *, item_number=None):
+    """Supplement a saved answer using the configured review model."""
+    provider = prefs["evaluator_provider"]
+    model = prefs["evaluator_model"]
+
+    def explain():
+        try:
+            response = eiken.study_response(question, choices, prompt, provider, model, key,
+                                            item_number=item_number)
+            store.save_study_response(question["id"], attempt_id, response, provider, model,
+                                      item_number=item_number)
+        except ProviderError:
+            raise
+        except Exception:
+            log_event(secret=key, operation="study_help", provider=provider, model=model,
+                      skill_id=question["skill"], question_id=question["id"],
+                      status="error", code="processing_or_storage_error")
+            raise
+
+    return _graders.submit(explain)
 
 
 class Batch:
@@ -47,11 +71,14 @@ class Batch:
                 self.current.cancel()
 
     def _run(self, store, prefs, key):
+        is_eiken = store.exam == "eiken"
+        skills = eiken.TASKS if is_eiken else SKILLS
+        candidates = ([self.scope] if self.scope else list(skills)) if is_eiken else skill_ids(self.scope)
         for _ in range(self.total):
             if self.cancelled:
                 return
             try:
-                counts = dict.fromkeys(skill_ids(self.scope), 0)
+                counts = dict.fromkeys(candidates, 0)
                 existing = store.questions(self.scope)
                 for q in existing:
                     if q["skill"] in counts:
@@ -60,7 +87,7 @@ class Batch:
                 skill = random.choice([i for i,n in counts.items() if n == minimum])
                 # Correlate generation logs without reserving a per-skill number
                 # until the question is saved under the store lock.
-                payload = dict(question_id=uuid.uuid4().hex, skill=SKILLS[skill], provider=prefs["writer_provider"], model=self.model,
+                payload = dict(question_id=uuid.uuid4().hex, skill=skills[skill], provider=prefs["writer_provider"], model=self.model,
                                key=key, difficulty=prefs["difficulty"],
                                previous=[q["body"] for q in existing if q["skill"] == skill][:10])
                 with self.lock:
@@ -77,6 +104,6 @@ class Batch:
             except CancelledError:
                 return
             except ProviderError as exc:
-                self.errors.append(str(exc))
+                self.errors.append(eiken.error_message(exc) if is_eiken else str(exc))
             except Exception:
-                self.errors.append("問題の生成または保存に失敗しました。")
+                self.errors.append("Could not generate or save the prompt." if is_eiken else "問題の生成または保存に失敗しました。")

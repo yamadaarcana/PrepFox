@@ -9,6 +9,7 @@ import time
 from concurrent.futures import Future, CancelledError
 from pathlib import Path
 
+import grade1
 from providers import ProviderError
 
 
@@ -83,9 +84,15 @@ class GenerationJob:
                 raise ProviderError("問題生成に失敗しました。設定を確認してください。")
             output = json.loads(stdout)
             if "error" in output:
-                raise ProviderError(output["error"])
+                raise ProviderError(output["error"], output.get("code", "provider_error"))
             question, reference = output["question"], output["reference"]
-            if not isinstance(question, str) or not question.strip() or not isinstance(reference, str) or not reference.strip():
+            if not isinstance(question, str) or not question.strip():
+                raise ValueError()
+            if self.skill_id in grade1.SPECS:
+                if not isinstance(reference, dict) or "question" in reference:
+                    raise ValueError()
+                question, reference = grade1.validate(self.skill_id, dict(question=question, **reference))
+            elif not isinstance(reference, str) or not reference.strip():
                 raise ValueError()
             self.future.set_result((question, reference))
         except CancelledError:
@@ -99,13 +106,15 @@ class GenerationJob:
 
 
 def worker():
-    from learning import generate
+    import eiken
+    import learning
     try:
         payload = json.load(sys.stdin)
+        generate = eiken.generate if payload["skill"]["id"] in eiken.TASKS else learning.generate
         question, reference = generate(**payload)
         result = {"question": question, "reference": reference}
     except ProviderError as exc:
-        result = {"error": str(exc)}
+        result = {"error": str(exc), "code": exc.code}
     except Exception:
         result = {"error": "問題生成に失敗しました。設定を確認してください。"}
     print(json.dumps(result, ensure_ascii=False))

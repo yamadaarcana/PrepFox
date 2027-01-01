@@ -1,5 +1,97 @@
 # PrepFox
 
+## EIKEN Grade 1
+
+On the `development` branch, choose **EIKEN Grade 1** in the header or open the [exam overview](http://127.0.0.1:8504/?exam=eiken). PrepFox remembers your header selection in a browser cookie for one year. Switching back to AWS updates the default. Direct exam links open the requested exam without changing your preference.
+
+The overview shows both stages, timings, item counts on the full exam and response formats. Choose a skill area, then a task, or open a task directly. Use the breadcrumbs to return to the task list.
+
+Every format includes an original practice set that works without an AI account. A set covers one text, recording, writing prompt or speaking activity. The two reading passage lengths have separate links.
+
+| Skill area | Practice |
+| --- | --- |
+| Reading | Complete a sentence, fill three gaps, or answer three or four passage questions. Each item has four choices and an explanation. |
+| Writing | Summarize an article in 90–110 words or support an opinion with three reasons in a 200–240 word essay. |
+| Listening | Listen to a conversation, talk, real-life announcement or interview. For real-life listening, read the situation and question first. |
+| Speaking | Try a one-minute conversation, choose one of five speech topics, prepare for one minute, speak for two and practice a four-minute discussion. |
+
+Reading and listening answers are checked against the saved key. The player uses browser speech synthesis. On Linux x86-64 and ARM64, **Use server audio** switches to an offline eSpeak NG reader. A transcript is available for every listening set. Browser voice availability and quality vary by device.
+
+In **Gap fill**, **Passage Q&A** and **Extended passage Q&A**, the answer choices appear below the passage. Select one of four options per item. Use the single optional study box to ask about the entire passage or specific numbered items. **Sentence completion** also has one optional box. Leave it blank to practice offline.
+
+Each **Sentence completion** result starts with the correct word or phrase and its American English pronunciation in the International Phonetic Alphabet (IPA), such as **allay** /əˈleɪ/. **Listen** plays the answer using your browser’s English voice. New exercises include the IPA in the answer key. For older exercises, PrepFox can estimate it with the offline eSpeak NG reader when installed. Written IPA and synthesized speech can differ, especially for words with multiple pronunciations.
+
+PrepFox saves the score first. If you enter a study question, the review model receives the text, questions, options, your selections, answer key and explanations together. Its reply appears with your attempt and cannot change the score. **Check again** starts a new attempt below the latest result. **Retry explanation** keeps the original attempt and score. Previously saved per-item explanations remain in your history.
+
+Speaking is self-reviewed. Recording requires microphone permission and HTTPS or localhost. Recordings can be replayed in the session. **Log speaking practice** saves the topic and optional notes without an audio file or a numeric grade.
+
+**Generate prompt** creates one to five new exercises for the selected task. All saved exercises for that task appear together, newest first. Opening a question from **History** or **Bookmarks** brings it to the top. A writing draft at the top stays there when generation finishes. Drafts stay with their prompts during the current session. Save a copy before refreshing the browser or stopping the server. The live counter treats contractions and hyphenated words as single words.
+
+Choose the generation and review models in **Settings**. **Review my writing** sends your answer and prompt to the selected provider. AI requests can use credits and malformed replies may trigger one retry. You can request feedback outside the target length. Each review includes a model response and four practice scores for content, organization, vocabulary and grammar. Each category is worth up to 8 points. The total out of 32 is an unofficial practice measure and does not predict a CSE score or exam result.
+
+Existing writing records and deep links remain valid. The first launch adds the new sample sets once. EIKEN stores prompts, attempts, saved reviews, bookmarks and model choices in `.prepfox/eiken-grade1.json` and diagnostics in `.prepfox/eiken-grade1-ai.jsonl`. Both files respect `PREPFOX_DATA_DIR`. AWS continues using `study.json` and `ai.jsonl` without migration. Keep the data directory out of the PrepFox source repository.
+
+See the [EIKEN Grade 1 test format](https://www.eiken.or.jp/eiken/en/grades/grade_1/), [exam materials](https://www.eiken.or.jp/eiken/exam/grade_1/index.html) and [writing criteria](https://www.eiken.or.jp/eiken/exam/2016scoring_w_info.html).
+
+### Run the development branch
+
+Stop the running server with Ctrl+C. In an existing checkout, run the following commands.
+
+```bash
+cd ~/yamada_arcana/PrepFox
+git fetch origin
+git switch development
+git pull --ff-only origin development
+bash run.sh 8504
+```
+
+The script uses the configured Tailscale account and defaults to HTTPS port 8500. For local practice only, use `PREPFOX_LOCAL_ONLY=1 bash run.sh 8504` instead. For an existing private route on a different HTTPS port, supply that port as the second argument.
+
+## Private GitHub backups on Ubuntu
+
+This installation uses [yamadaarcana/PrepFox-Data](https://github.com/yamadaarcana/PrepFox-Data), a separate private repository. The backup program verifies its name, numeric GitHub ID and private visibility. It writes only to the `backups` branch. No application Git settings, staged source files or other branches are involved. Keep this repository private and limit access to people you trust. Anyone with read access can read your answers and older versions.
+
+### Enable once on the computer with your practice data
+
+Use the same Linux account and `PREPFOX_DATA_DIR` as the app. Install Git, Python 3.11 or later and GitHub CLI (`gh`). If necessary, run `sudo apt install gh`. Authenticate with an account that can read and write the private repository. Do not put a token in this checkout.
+
+```bash
+cd ~/yamada_arcana/PrepFox
+gh auth status --hostname github.com || gh auth login --hostname github.com --git-protocol https --web
+python3 backup.py enable
+python3 backup.py status
+```
+
+**Verify the first backup.** Enable immediately saves existing practice files. Look for a confirmed commit and the expected filenames in the output. If there are no practice files yet, the program waits until PrepFox creates one. After enabling, start PrepFox with `bash run.sh 8504 8500`. The worker checks at startup, every five minutes and after a normal Ctrl+C shutdown. It commits only changed content. Running Streamlit directly bypasses the worker. `PREPFOX_LOCAL_ONLY=1` turns off Tailscale, but leaves enabled backups running.
+
+- `study.json` and `eiken-grade1.json` include generated questions, saved answers, scores, reviews, bookmarks and model choices. A file appears only after you have used that exam.
+- Logs, environment files, authentication settings, unsent drafts, browser preferences, recordings and local backup state are excluded. Avoid putting passwords or keys in free text. The program checks for common credential patterns but cannot recognize every secret.
+- A sudden failure can lose work since the last successful check. Check **Settings → Private GitHub backup** or run `python3 backup.py status`. If a check fails, your local practice continues and the running worker retries at the next interval. Fix access errors promptly.
+- Run `python3 backup.py now` to save immediately or `python3 backup.py disable` to stop future uploads. Disabling or deleting a question does not erase earlier Git history.
+- Use one active computer per data repository. If the remote branch has unexpected changes, the program stops the upload. Keep both copies and compare them in separate directories. There is no automatic merge or force push.
+
+### Restore on a replacement computer
+
+Install Git, GitHub CLI and Python 3.11 or later. Authenticate as above. **Restore before launching PrepFox** so the app has not yet created sample files. Use a fresh checkout and an empty practice directory.
+
+```bash
+mkdir -p ~/yamada_arcana
+cd ~/yamada_arcana
+gh repo clone yamadaarcana/PrepFox PrepFox -- --branch development
+cd PrepFox
+python3 backup.py restore && python3 backup.py status
+```
+
+Restore retrieves the latest verified snapshot, checks the files and enables future backups in that directory. Check the filenames and commit, then start `bash run.sh 8504 8500`. If the destination already contains either study file, restore refuses to overwrite it. To inspect a backup separately while keeping your current files, run:
+
+```bash
+recovered="$(mktemp -d "$HOME/prepfox-recovered.XXXXXX")" &&
+  PREPFOX_DATA_DIR="$recovered" python3 backup.py restore &&
+  echo "$recovered"
+```
+
+## AWS SAP-C03
+
 AWS 認定ソリューションアーキテクト – プロフェッショナル（SAP-C03）の AI 学習支援ツールです。AWS 公式試験シミュレーターではありません。
 
 ## Ubuntu での初回起動
@@ -9,7 +101,7 @@ Python 3.11 以上（venv を含む）、Git、認証済みの Tailscale が必�
 ```bash
 mkdir -p ~/yamada_arcana
 cd ~/yamada_arcana
-git clone https://github.com/yamadaarcana/PrepFox.git
+git clone --branch development https://github.com/yamadaarcana/PrepFox.git
 cd PrepFox
 bash run.sh 8504 8444
 ```
@@ -24,7 +116,9 @@ bash run.sh 8504 8444
 
 ```bash
 cd ~/yamada_arcana/PrepFox
-git pull --ff-only origin main
+git fetch origin
+git switch development
+git pull --ff-only origin development
 bash run.sh 8504 8444
 ```
 
@@ -77,7 +171,7 @@ bash run.sh
 .prepfox/ai.jsonl
 ```
 
-学習データの書き込みはファイルロックとアトミック更新で保護します。AI ログはファイルロックで保護し、最大1000件・1 MBまで新しい記録を保持します。プロンプト、解答、AI 応答本文、API キー、CLI の生ログは記録しません。設定画面からデータをエクスポートできます。バックアップの作成・復元はアプリを停止して実行してください。保存先は PREPFOX_DATA_DIR で変更できます。標準の保存先は Git の追跡対象外です。学習データや認証情報を公開リポジトリへ送信しないでください。学習データの GitHub 同期は専用の非公開保存先を設定するまで未実装です。
+学習データの書き込みはファイルロックとアトミック更新で保護します。AI ログはファイルロックで保護し、最大1000件・1 MBまで新しい記録を保持します。プロンプト、解答、AI 応答本文、API キー、CLI の生ログは記録しません。設定画面からデータをエクスポートできます。バックアップの作成・復元はアプリを停止して実行してください。保存先は PREPFOX_DATA_DIR で変更できます。標準の保存先は Git の追跡対象外です。学習データや認証情報を公開リポジトリへ送信しないでください。
 
 ## テスト
 

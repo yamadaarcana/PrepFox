@@ -47,7 +47,15 @@ else: print("new")
 fi
 .venv/bin/python -m streamlit run app.py --server.address 127.0.0.1 --server.port "$PORT" --server.headless true &
 pid=$!
-cleanup() { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; }
+backup_pid=""
+cleanup() {
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  if [[ -n "$backup_pid" ]]; then
+    kill -TERM "$backup_pid" 2>/dev/null || true
+    wait "$backup_pid" 2>/dev/null || true
+  fi
+}
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -70,5 +78,8 @@ if [[ "${PREPFOX_LOCAL_ONLY:-0}" != 1 ]]; then
   fi
   sudo tailscale serve status
 fi
+# This worker stays local until the server owner enables private backups.
+.venv/bin/python backup.py watch &
+backup_pid=$!
 echo "PrepFox: http://127.0.0.1:$PORT (Ctrl+C to stop)"
 wait "$pid"

@@ -5,6 +5,7 @@ from datetime import date, datetime
 from html import escape
 from pathlib import Path
 import streamlit as st
+import backup
 import eiken
 import grade1
 import eiken_ui
@@ -577,8 +578,12 @@ def settings_page():
             st.caption("問題、ブックマーク、解答履歴、設定はサーバー上の JSON テキストファイルに保存します。データベースは使用しません。")
             st.caption("保存先：.prepfox/study.json。公開 GitHub リポジトリには学習データや API キーを送信しません。")
         st.download_button(ui("学習データをエクスポート","Export practice data"),data=store.export(),file_name=ui("prepfox-study.json","prepfox-eiken-grade1.json"),mime="application/json",icon=":material/download:")
-        if not is_eiken:
-            st.caption("学習データの GitHub 同期は、専用の非公開保存先を設定するまで無効です。")
+    st.subheader("Private GitHub backup", anchor=False)
+    st.caption("AWS and EIKEN · PrepFox-Data · backups branch")
+    st.text(backup.status(store.path.parent))
+    st.caption("Only saved practice and model settings are backed up. Drafts, audio and logs stay local.")
+    if st.button("Refresh backup status", key="refresh-backup", icon=":material/refresh:"):
+        st.rerun()
 
 pages={
     "Study":st.Page(study,title=ui("学習","Practice"),default=True),

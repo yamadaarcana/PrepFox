@@ -20,8 +20,30 @@ st.set_page_config(page_title="PrepFox", page_icon="🦊", layout="wide")
 # Keep presentation separate from routing and learning logic.
 st.markdown("<style>" + Path(__file__).with_name("style.css").read_text(encoding="utf-8") + "</style>",
             unsafe_allow_html=True)
-is_eiken = st.query_params.get("exam") == "eiken"
-exam = "eiken" if is_eiken else "aws"
+s = st.session_state
+# Cookies are read at connection time. Keep a switch in session state as well
+# so it takes effect immediately, even before the next browser connection.
+if "preferred_exam" not in s:
+    s.preferred_exam = "eiken" if st.context.cookies.get("prepfox_exam") == "eiken" else "aws"
+if s.pop("save_exam_preference", False):
+    value = "eiken" if s.preferred_exam == "eiken" else "aws"
+    st.html(f"""<script>
+        document.cookie = "prepfox_exam={value}; Max-Age=31536000; Path=/; SameSite=Lax"
+            + (location.protocol === "https:" ? "; Secure" : "");
+    </script>""", unsafe_allow_javascript=True)
+
+raw_scope = st.query_params.get("scope", "")
+question_id = st.query_params.get("q", "")
+exam = st.query_params.get("exam")
+if exam not in ("aws", "eiken"):
+    # Older AWS links have a scope or question ID but no exam parameter.
+    if raw_scope in eiken.TASKS or raw_scope in grade1.AREAS:
+        exam = "eiken"
+    elif raw_scope or question_id:
+        exam = "aws"
+    else:
+        exam = s.preferred_exam
+is_eiken = exam == "eiken"
 SKILLS = eiken.TASKS if is_eiken else AWS_SKILLS
 
 def ui(aws, english):
@@ -34,22 +56,24 @@ except (OSError, ValueError):
                 "Cannot open EIKEN data. Check file permissions and the JSON format."))
     st.stop()
 
-s=st.session_state
 work=s.setdefault("eiken_work", {}) if is_eiken else s
 for key,value in {"nano_key":"","catalog_chat":list(CODEX_MODELS),"catalog_nano":list(NANO_MODELS)}.items():
     if key not in s: s[key]=value
 prefs=store.settings()
 bookmark_count=len(store.questions(bookmarked=True))
 EXAM_TITLE=ui("AWS 認定ソリューションアーキテクト – プロフェッショナル（SAP-C03）", "EIKEN Grade 1")
-raw_scope=st.query_params.get("scope","")
 if is_eiken:
     scope = raw_scope if raw_scope in SKILLS or raw_scope in grade1.AREAS else ""
 else:
     scope = raw_scope if raw_scope in SKILLS or (raw_scope and skill_ids(raw_scope)) else ""
-question_id=st.query_params.get("q","")
 
 def route_params(scope="", question_id=None):
-    return {**({"exam":"eiken"} if is_eiken else {}), **({"scope":scope} if scope else {}), **({"q":question_id} if question_id else {})}
+    params = {"exam": exam} if is_eiken or exam != s.preferred_exam else {}
+    if scope:
+        params["scope"] = scope
+    if question_id:
+        params["q"] = question_id
+    return params
 
 def go(page, scope="", question_id=None):
     st.switch_page(pages[page],query_params=route_params(scope,question_id))
@@ -577,6 +601,8 @@ with st.container(key="top_nav"):
             format_func={"aws":"AWS SAP-C03", "eiken":"EIKEN Grade 1"}.get,
             label_visibility="collapsed", key=f"exam-switch-{exam}", size="small")
         if selected_exam != exam:
+            s.preferred_exam = selected_exam
+            s.save_exam_preference = True
             st.switch_page(pages["Study"], query_params={"exam":"eiken"} if selected_exam == "eiken" else {})
     with st.container(horizontal=True,gap="small",vertical_alignment="center",key="nav_links"):
         for name,label,icon in (("Study",ui("学習","Practice"),"menu_book"),("Questions",ui("履歴","History"),"history"),

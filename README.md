@@ -2,7 +2,9 @@
 
 ## EIKEN Grade 1
 
-On the `development` branch, choose **EIKEN Grade 1** in the header or open the [exam overview](http://127.0.0.1:8504/?exam=eiken). The overview shows both stages, timings, item counts on the full exam and response formats. Choose a skill area, then a task, or open a task directly. Use the breadcrumbs to return to the task list.
+On the `development` branch, choose **EIKEN Grade 1** in the header or open the [exam overview](http://127.0.0.1:8504/?exam=eiken). PrepFox remembers your header selection in a browser cookie for one year. Switching back to AWS updates the default. Direct exam links open the requested exam without changing your preference.
+
+The overview shows both stages, timings, item counts on the full exam and response formats. Choose a skill area, then a task, or open a task directly. Use the breadcrumbs to return to the task list.
 
 Every format includes an original practice set that works without an AI account. A set covers one text, recording, writing prompt or speaking activity. The two reading passage lengths have separate links.
 
@@ -15,9 +17,9 @@ Every format includes an original practice set that works without an AI account.
 
 Reading and listening answers are checked against the saved key. The player uses browser speech synthesis. On Linux x86-64 and ARM64, **Use server audio** switches to an offline eSpeak NG reader. A transcript is available for every listening set. Browser voice availability and quality vary by device.
 
-In **Sentence completion**, **Gap fill**, **Passage Q&A** and **Extended passage Q&A**, each item has four choices and its own optional study box. Select one answer per item, then check the set. Leave all boxes blank to practice offline.
+In **Gap fill**, **Passage Q&A** and **Extended passage Q&A**, the answer choices appear below the passage. Select one of four options per item. Use the single optional study box to ask about the entire passage or specific numbered items. **Sentence completion** also has one optional box. Leave it blank to practice offline.
 
-PrepFox saves the score first. Each filled box sends a separate request to the review model with the sentence or passage, the relevant item and options, your selection, the answer key, the explanation and your study question. Replies appear under the matching items and cannot change the score. **Check again** starts a new attempt inside the latest answer pane. If a request fails, **Retry explanation** retries only that item and keeps the original attempt and score.
+PrepFox saves the score first. If you enter a study question, the review model receives the text, questions, options, your selections, answer key and explanations together. Its reply appears with your attempt and cannot change the score. **Check again** starts a new attempt below the latest result. **Retry explanation** keeps the original attempt and score. Previously saved per-item explanations remain in your history.
 
 Speaking is self-reviewed. Recording requires microphone permission and HTTPS or localhost. Recordings can be replayed in the session. **Log speaking practice** saves the topic and optional notes without an audio file or a numeric grade.
 

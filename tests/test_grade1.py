@@ -118,7 +118,7 @@ class Grade1Test(unittest.TestCase):
                     self.follow(app, task["title"])
                     self.assertEqual(app.query_params["q"], "sample-" + task["id"])
                     if area in ("reading", "listening"):
-                        self.assertEqual(len(app.text_area), task["size"] if area == "reading" else 0)
+                        self.assertEqual(len(app.text_area), 1 if area == "reading" else 0)
                         self.assertEqual(len(app.radio), task["size"])
                         self.assertTrue(all(len(r.options) == 4 for r in app.radio))
                     elif area == "writing":
@@ -221,7 +221,7 @@ class Grade1Test(unittest.TestCase):
         app.run()
         self.assertFalse(app.exception)
 
-    def test_passage_help_is_scoped_to_each_item_and_attempt(self):
+    def test_one_study_box_and_request_per_passage_attempt(self):
         store = Store(exam="eiken")
         for skill in (g.GAPS, g.PASSAGE, g.EXTENDED):
             with self.subTest(skill=skill):
@@ -234,71 +234,63 @@ class Grade1Test(unittest.TestCase):
                 choices[-1] = choices[-1] % 4 + 1
                 for radio, choice in zip(app.radio, choices):
                     radio.set_value(choice)
-                app.text_area[0].input("Explain the first clue.")
-                app.text_area[1].input("   ")
-                app.text_area[-1].input("Explain my final choice.")
-
-                def answer(provider, model, system, payload, key, **kwargs):
-                    return {"response": f'Reply for {payload["item_number"]}', "score": 0}
-
-                with patch("learning.ask", side_effect=answer) as ask:
+                self.assertEqual(len(app.text_area), 1)
+                prompt = "Explain the clues for the first and last answers."
+                app.text_area[0].input(prompt)
+                reply = "These clues are found in different paragraphs."
+                with patch("learning.ask", return_value={"response": reply, "score": 0}) as ask:
                     next(b for b in app.button if b.label == "Check answers").click().run()
                     self.finish_study_help(app)
-                self.assertEqual(ask.call_count, 2)
-                payloads = {call.args[3]["item_number"]: call.args[3] for call in ask.call_args_list}
-                self.assertEqual(set(payloads), {1, size})
+                ask.assert_called_once()
+                payload = ask.call_args.args[3]
+                self.assertEqual(payload["skill"]["id"], skill)
+                self.assertEqual(payload["passage"], sample["question"])
+                self.assertEqual(payload["study_prompt"], prompt)
+                self.assertEqual(len(payload["items"]), size)
+                self.assertNotIn("attempts", payload)
+                for number, item in enumerate(payload["items"], 1):
+                    self.assertEqual(item["item_number"], number)
+                    self.assertEqual(item["stem"], items[number-1]["stem"])
+                    self.assertEqual(item["options"], items[number-1]["options"])
+                    self.assertEqual(item["correct_option"], items[number-1]["correct"])
+                    self.assertEqual(item["selected_option"], choices[number-1])
                 first, = store.attempts(ident)
                 self.assertEqual(first["score"], size - 1)
-                entries = first["evaluation"]["study_items"]
-                self.assertEqual(set(entries), {"1", str(size)})
-                for i, text in [(1, "Explain the first clue."), (size, "Explain my final choice.")]:
-                    payload = payloads[i]
-                    self.assertEqual(payload["skill"]["id"], skill)
-                    self.assertEqual(payload["passage"], sample["question"])
-                    self.assertEqual(payload["stem"], items[i-1]["stem"])
-                    self.assertEqual(payload["options"], items[i-1]["options"])
-                    self.assertEqual(payload["correct_option"], items[i-1]["correct"])
-                    self.assertEqual(payload["selected_option"], choices[i-1])
-                    self.assertEqual(payload["study_prompt"], text)
-                    self.assertEqual(entries[str(i)]["study_prompt"], text)
-                    self.assertEqual(entries[str(i)]["study_response"], f"Reply for {i}")
+                self.assertNotIn("study_items", first["evaluation"])
+                self.assertEqual(first["evaluation"]["study_prompt"], prompt)
+                self.assertEqual(first["evaluation"]["study_response"], reply)
 
                 latest = next(x for x in app.get("flex_container")
                               if x.proto.id.endswith("-attempt-pane-" + first["id"]))
                 self.assertEqual(len(latest.get("radio")), size)
-                self.assertEqual(len(latest.get("text_area")), size)
+                self.assertEqual(len(latest.get("text_area")), 1)
                 self.assertTrue(all(not box.value for box in app.text_area))
                 self.assertTrue(all(r.value is None and len(r.options) == 4 for r in app.radio))
                 for radio, item in zip(app.radio, items):
                     radio.set_value(item["correct"])
+                app.text_area[0].input("  ")
                 with patch("learning.ask") as ask:
                     next(b for b in app.button if b.label == "Check again").click().run()
                     self.assertFalse(app.exception)
                     ask.assert_not_called()
                 latest, previous = store.attempts(ident)
                 self.assertEqual(latest["score"], size)
-                self.assertNotIn("study_items", latest["evaluation"])
+                self.assertNotIn("study_prompt", latest["evaluation"])
                 self.assertEqual(previous, first)
 
-    def test_retry_one_passage_explanation_keeps_other_replies_and_score(self):
-        app = self.open(g.PASSAGE)
-        ident = app.query_params["q"]
+    def test_retry_legacy_item_help_alongside_new_passage_form(self):
         store = Store(exam="eiken")
-        for radio in app.radio:
-            radio.set_value(1)
-        app.text_area[0].input("Explain this.")
-        app.text_area[1].input("Give evidence.")
-
-        def answer(provider, model, system, payload, key, **kwargs):
-            if payload["item_number"] == 2:
-                raise ProviderError("Offline")
-            return {"response": "First explanation."}
-
-        with patch("learning.ask", side_effect=answer):
-            next(b for b in app.button if b.label == "Check answers").click().run()
-            self.finish_study_help(app)
+        ident = store.questions(g.PASSAGE)[0]["id"]
+        entries = {"1": dict(study_prompt="Explain this.", study_response="First explanation.",
+                             study_provider="ChatGPT", study_model="test"),
+                   "2": dict(study_prompt="Give evidence.")}
+        store.add_attempt(ident, "1, 1, 1",
+                          dict(score=1, max_score=3, choices=[1, 1, 1], study_items=entries),
+                          "Local", "Answer key")
         original, = store.attempts(ident)
-        self.assertNotIn("study_response", original["evaluation"]["study_items"]["2"])
+        app = self.open(g.PASSAGE)
+        self.assertEqual(len(app.text_area), 1)
+        self.assertEqual(len(app.radio), 3)
         with patch("learning.ask", return_value={"response": "Second explanation."}) as ask:
             next(b for b in app.button if b.label == "Retry explanation").click().run()
             self.finish_study_help(app)
@@ -359,6 +351,7 @@ class Grade1Test(unittest.TestCase):
                 self.assertEqual(len(panes), 2)
                 if task["area"] in ("reading", "listening"):
                     self.assertEqual(len(app.radio), 2 * task["size"])
+                    self.assertEqual(len(app.text_area), 2 if task["area"] == "reading" else 0)
                 elif task["area"] == "writing":
                     self.assertEqual(len(app.text_area), 2)
                 elif skill == g.SPEECH:

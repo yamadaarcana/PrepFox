@@ -26,9 +26,9 @@ def in_scope(skill, prefix):
     return not prefix or skill == prefix or skill.startswith(prefix+".")
 
 
-def study_entry(evaluation, item_number):
-    """Preserve the original single-sentence record and index passage help by item."""
-    if item_number == 1 and len(evaluation.get("choices", [])) == 1:
+def study_entry(evaluation, item_number=None):
+    """Read set-level study help or a saved per-item entry from earlier versions."""
+    if item_number is None:
         return evaluation
     return evaluation.get("study_items", {}).get(str(item_number), {})
 
@@ -227,8 +227,8 @@ class Store:
             d["attempts"].append(dict(id=attempt_id,question_id=ident,answer=answer,score=evaluation["score"],evaluation=evaluation,provider=provider,model=model,created=now()))
         return attempt_id
 
-    def save_study_response(self, question_id, attempt_id, response, provider, model, *, item_number=1):
-        """Merge each reply into the original item, even when others finish out of order."""
+    def save_study_response(self, question_id, attempt_id, response, provider, model, *, item_number=None):
+        """Attach the reply to the original attempt without changing its score."""
         with self.transaction() as data:
             for attempt in data["attempts"]:
                 if attempt["id"] == attempt_id and attempt["question_id"] == question_id:

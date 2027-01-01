@@ -31,14 +31,14 @@ def submit_grade(store, question, answer, provider, model, key):
     return _graders.submit(grade)
 
 
-def submit_study_help(store, question, attempt_id, choice, prompt, prefs, key, *, item_number=1):
+def submit_study_help(store, question, attempt_id, choices, prompt, prefs, key, *, item_number=None):
     """Supplement a saved answer using the configured review model."""
     provider = prefs["evaluator_provider"]
     model = prefs["evaluator_model"]
 
     def explain():
         try:
-            response = eiken.study_response(question, choice, prompt, provider, model, key,
+            response = eiken.study_response(question, choices, prompt, provider, model, key,
                                             item_number=item_number)
             store.save_study_response(question["id"], attempt_id, response, provider, model,
                                       item_number=item_number)

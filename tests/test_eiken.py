@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 import eiken
@@ -187,6 +188,27 @@ class WritingTest(unittest.TestCase):
         self.assertNotEqual(app.query_params["q"], ident)
         self.assertFalse(app.text_area[0].value)
 
+    def test_saved_browser_exam_and_explicit_links(self):
+        app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=15)
+        with patch.object(type(st.context), "cookies", {"prepfox_exam": "eiken"}):
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any(h.value == "Overview of test structure" for h in app.header))
+            self.assertFalse((self.store.path.parent / "study.json").exists())
+            app.query_params = {"scope": ["1.1.1"]}
+            app.run()
+            self.assertTrue(app.button(key="gen-1.1.1"))
+            app.query_params = {"exam": ["aws"]}
+            app.run()
+            self.assertTrue(app.button(key="gen-"))
+            app.query_params = {}
+            app.run()
+            self.assertTrue(any(h.value == "Overview of test structure" for h in app.header))
+            app.get("button_group")[0].select("aws").run()
+            self.assertEqual(app.session_state["preferred_exam"], "aws")
+            self.assertTrue(app.button(key="gen-"))
+            self.assertFalse(app.exception)
+
     def test_switching_exams_clears_scope_and_preserves_aws(self):
         app = self.app()
         self.follow(app, "Writing")
@@ -198,4 +220,5 @@ class WritingTest(unittest.TestCase):
         app.get("button_group")[0].select("eiken").run()
         self.assertFalse(app.exception)
         self.assertEqual(app.query_params, {"exam": "eiken"})
+        self.assertEqual(app.session_state["preferred_exam"], "eiken")
         self.assertTrue(any(h.value == "Overview of test structure" for h in app.header))

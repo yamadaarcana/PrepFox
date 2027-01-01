@@ -31,6 +31,26 @@ def submit_grade(store, question, answer, provider, model, key):
     return _graders.submit(grade)
 
 
+def submit_study_help(store, question, attempt_id, choice, prompt, prefs, key):
+    """Supplement a saved answer using the configured review model."""
+    provider = prefs["evaluator_provider"]
+    model = prefs["evaluator_model"]
+
+    def explain():
+        try:
+            response = eiken.study_response(question, choice, prompt, provider, model, key)
+            store.save_study_response(question["id"], attempt_id, response, provider, model)
+        except ProviderError:
+            raise
+        except Exception:
+            log_event(secret=key, operation="study_help", provider=provider, model=model,
+                      skill_id=question["skill"], question_id=question["id"],
+                      status="error", code="processing_or_storage_error")
+            raise
+
+    return _graders.submit(explain)
+
+
 class Batch:
     def __init__(self, store, scope, total, prefs, key):
         self.scope, self.total = scope, total

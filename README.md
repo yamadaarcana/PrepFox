@@ -15,9 +15,11 @@ Every format includes an original practice set that works without an AI account.
 
 Reading and listening answers are checked against the saved key. The player uses browser speech synthesis. On Linux x86-64 and ARM64, **Use server audio** switches to an offline eSpeak NG reader. A transcript is available for every listening set. Browser voice availability and quality vary by device.
 
+For **Sentence completion**, select one of four options and choose **Check answer**. Leave the text box blank to practice offline. If you enter a study question, PrepFox saves the score first, then sends the sentence, options, selected answer, key, explanation and your question to the review model. The AI reply cannot change the score. The question and reply are saved with that attempt. **Check again** starts a new attempt from the latest answer pane. If the AI request fails, **Retry explanation** keeps the original attempt and score.
+
 Speaking is self-reviewed. Recording requires microphone permission and HTTPS or localhost. Recordings can be replayed in the session. **Log speaking practice** saves the topic and optional notes without an audio file or a numeric grade.
 
-**Generate prompt** creates one to five new exercises for the selected task. Find saved prompts under **History** or use **Older** and **Newer**. Writing drafts stay with their prompts during the current session. Save a copy before refreshing the browser or stopping the server. The live counter treats contractions and hyphenated words as single words.
+**Generate prompt** creates one to five new exercises for the selected task. All saved exercises for that task appear together, newest first. Opening a question from **History** or **Bookmarks** brings it to the top. A writing draft at the top stays there when generation finishes. Drafts stay with their prompts during the current session. Save a copy before refreshing the browser or stopping the server. The live counter treats contractions and hyphenated words as single words.
 
 Choose the generation and review models in **Settings**. **Review my writing** sends your answer and prompt to the selected provider. AI requests can use credits and malformed replies may trigger one retry. You can request feedback outside the target length. Each review includes a model response and four practice scores for content, organization, vocabulary and grammar. Each category is worth up to 8 points. The total out of 32 is an unofficial practice measure and does not predict a CSE score or exam result.
 

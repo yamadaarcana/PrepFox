@@ -1,4 +1,5 @@
 """Grade 1 catalogue, format contracts and end-to-end practice flows."""
+from concurrent.futures import wait
 import copy
 import io
 from importlib.util import find_spec
@@ -6,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs
@@ -17,7 +19,8 @@ import eiken
 import grade1 as g
 from grade1_samples import SAMPLES
 import listening_audio
-from providers import ResponseFormatError
+from diagnostics import read_logs
+from providers import ProviderError, ResponseFormatError
 from store import Store, initial_data
 
 
@@ -123,6 +126,157 @@ class Grade1Test(unittest.TestCase):
                         self.assertEqual(len(app.radio[0].options), 5)
                     self.follow(app, name)
             self.follow(app, "Grade 1")
+
+    def test_sentence_study_help_and_retry_are_independent_of_scoring(self):
+        app = self.open(g.SENTENCE)
+        store = Store(exam="eiken")
+        ident = app.query_params["q"]
+        prompt = "Why does the second option fail?"
+        reply = "Exacerbate means to worsen a problem."
+        self.assertEqual(len(app.radio[0].options), 4)
+        self.assertIsNone(app.radio[0].value)
+        app.text_area[0].input(prompt)
+        with patch("learning.ask") as ask:
+            next(b for b in app.button if b.label == "Check answer").click().run()
+            self.assertTrue(app.warning)
+            self.assertEqual(store.attempts(ident), [])
+            ask.assert_not_called()
+
+        # The explanation can arrive after the next answer has been saved.
+        release = Event()
+        with patch("learning.ask", side_effect=lambda *a, **kw: release.wait(10) and
+                   {"response": reply, "score": 1, "correct": 2}) as ask:
+            try:
+                app.radio[0].set_value(2)
+                next(b for b in app.button if b.label == "Check answer").click().run()
+                self.assertFalse(app.exception)
+                first, = store.attempts(ident)
+                self.assertEqual((first["score"], first["provider"]), (0, "Local"))
+                self.assertEqual(first["evaluation"]["study_prompt"], prompt)
+                future = app.session_state["eiken_work"]["study_jobs"][first["id"]]
+                latest = next(x for x in app.get("flex_container")
+                              if x.proto.id.endswith("-attempt-pane-" + first["id"]))
+                self.assertEqual(len(latest.get("radio")[0].options), 4)
+                self.assertIsNone(latest.get("radio")[0].value)
+                self.assertEqual(latest.get("text_area")[0].value, "")
+                latest.get("radio")[0].set_value(3)
+                latest.get("text_area")[0].input("   ")
+                next(b for b in latest.get("button") if b.label == "Check again").click().run()
+                self.assertFalse(app.exception)
+            finally:
+                release.set()
+            future.result(timeout=5)
+            app.run()
+            ask.assert_called_once()
+            payload = ask.call_args.args[3]
+            self.assertEqual(payload["study_prompt"], prompt)
+            self.assertEqual((payload["selected_option"], payload["correct_option"]), (2, 3))
+            self.assertNotIn("attempts", payload)
+        self.assertFalse(app.exception)
+        newest, original = store.attempts(ident)
+        self.assertEqual([newest["score"], original["score"]], [1, 0])
+        self.assertNotIn("study_prompt", newest["evaluation"])
+        self.assertEqual(original["evaluation"]["study_response"], reply)
+        self.assertEqual(store.get_question(ident)["expected"]["items"][0]["correct"], 3)
+        self.assertEqual(len(app.radio), 1)
+        self.assertTrue(any(x.label.startswith("Attempt 1 · Incorrect") for x in app.expander))
+        logs = read_logs("eiken")
+        self.assertEqual(logs[0]["operation"], "study_help")
+        self.assertNotIn(prompt, str(logs))
+        self.assertNotIn(reply, str(logs))
+
+    def test_failed_explanation_can_retry_without_rescoring(self):
+        app = self.open(g.SENTENCE)
+        store = Store(exam="eiken")
+        ident = app.query_params["q"]
+
+        def finish():
+            jobs = app.session_state["eiken_work"]["study_jobs"]
+            self.assertFalse(wait(list(jobs.values()), timeout=5).not_done)
+            app.run()
+            self.assertFalse(app.exception)
+
+        app.radio[0].set_value(1)
+        next(b for b in app.button if b.label == "Check answer").click().run()
+        first, = store.attempts(ident)
+        app.radio[0].set_value(3)
+        app.text_area[0].input("Give a synonym.")
+        with patch("learning.ask", side_effect=ProviderError("Offline")):
+            next(b for b in app.button if b.label == "Check again").click().run()
+            finish()
+        attempt, previous = store.attempts(ident)
+        self.assertEqual(first, previous)
+        self.assertEqual(attempt["score"], 1)
+        self.assertTrue(any("score is saved" in w.value for w in app.warning))
+        with patch("learning.ask", return_value={"response": "Ease."}):
+            app.button(key="retry-study-" + attempt["id"]).click().run()
+            finish()
+        updated, previous = store.attempts(ident)
+        self.assertEqual(first, previous)
+        self.assertEqual(updated["id"], attempt["id"])
+        self.assertEqual(updated["evaluation"]["study_response"], "Ease.")
+        self.assertEqual(updated["score"], 1)
+        store.delete_question(ident)
+        store.save_study_response(ident, attempt["id"], "Late reply", "ChatGPT", "test")
+        self.assertFalse(store.attempts(ident))
+
+    def test_generation_renders_all_questions_and_releases_controls(self):
+        app = self.open(g.SENTENCE)
+        store = Store(exam="eiken")
+        original = app.query_params["q"]
+        sample = store.get_question(original)
+        app.selectbox(key=f"quantity-{g.SENTENCE}").select(2).run()
+        release = Event()
+        with patch("jobs.GenerationJob") as mock:
+            mock.return_value.result.side_effect = lambda: release.wait(10) and (sample["body"], sample["expected"])
+            try:
+                app.button(key=f"gen-{g.SENTENCE}").click().run()
+                batch = app.session_state["eiken_work"]["generation_job"]
+                timer = app.button(key="cancel-generation")._fragment_id
+            finally:
+                release.set()
+            batch.worker.join(5)
+            self.assertEqual(len(batch.saved), 2)
+            app._run(fragment_id=timer)
+        self.assertFalse(app.exception)
+        self.assertNotIn("generation_job", app.session_state["eiken_work"])
+        self.assertFalse(app.button(key=f"gen-{g.SENTENCE}").disabled)
+        self.assertFalse(app.success)
+        self.assertEqual(app.query_params["q"], batch.saved[-1][1])
+        self.assertEqual([h.value for h in app.subheader], [f"Sentence completion #{n}" for n in (3, 2, 1)])
+        self.assertEqual(len(app.radio), 3)
+        self.assertEqual(len(app.text_area), 3)
+        app.query_params["q"] = original
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertEqual([h.value for h in app.subheader], [f"Sentence completion #{n}" for n in (1, 3, 2)])
+        self.assertFalse(app.get("toast"))
+        app.radio[-1].set_value(3)
+        [b for b in app.button if b.label == "Check answer"][-1].click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(len(store.attempts(batch.saved[0][1])), 1)
+        self.assertFalse(store.attempts(original))
+
+    def test_multiple_questions_in_every_task(self):
+        store = Store(exam="eiken")
+        for skill, task in g.TASKS.items():
+            with self.subTest(skill=skill):
+                original, = store.questions(skill)
+                new_id = store.add_question(skill, original["body"], original["expected"], "ChatGPT", "test")
+                app = self.open(skill)
+                self.assertEqual(app.query_params["q"], new_id)
+                panes = [x for x in app.get("flex_container") if "-question-pane-" in x.proto.id]
+                self.assertEqual(len(panes), 2)
+                if task["area"] in ("reading", "listening"):
+                    self.assertEqual(len(app.radio), 2 * task["size"])
+                elif task["area"] == "writing":
+                    self.assertEqual(len(app.text_area), 2)
+                elif skill == g.SPEECH:
+                    for radio in app.radio:
+                        radio.set_value(0)
+                    app.run()
+                    self.assertFalse(app.exception)
+                    self.assertEqual(len(app.get("audio_input")), 2)
 
     def test_inline_choice_scoring_history_and_bookmarks(self):
         app = self.open(g.GAPS)

@@ -3,7 +3,7 @@ import streamlit as st
 
 import grade1 as g
 import writing_ui
-from practice_ui import choice_practice, speaking_practice
+from practice_ui import choice_practice, listening_settings, speaking_practice
 from store import timestamp
 
 
@@ -99,29 +99,33 @@ def practice(store, scope, question_id, grades, link, question_actions, bookmark
             st.write(task["instruction"])
         with st.container(width="content"):
             question_actions(scope)
-    questions = sorted(store.questions(scope), key=lambda item: item["number"], reverse=True)
+    questions = store.questions(scope, include_attempts=True)
     if not questions:
         st.info("Generate a prompt to start practicing.")
         return
-    index = next((i for i, q in enumerate(questions) if q["id"] == question_id), 0)
-    q = questions[index]
-    # Stay on the same question while a background batch adds newer prompts.
-    if question_id != q["id"]:
-        st.query_params["q"] = q["id"]
-    with st.container(border=True, key=f'question-pane-{q["id"]}'):
-        with st.container(horizontal=True, vertical_alignment="center"):
-            with st.container():
-                st.subheader(f'{task["title"]} #{q["number"]}', anchor=False)
-                source = "Original sample" if q["provider"] == "Sample" else q["model"]
-                st.caption(f'{timestamp(q["created"])} JST · {source}')
-            for offset, direction in ((1, "Older"), (-1, "Newer")):
-                if 0 <= index + offset < len(questions):
-                    link("Study", direction, scope, questions[index + offset]["id"], width="content")
-            bookmark(q)
-        if area == "writing":
-            writing_ui.writing_practice(store, q, task, grades, link)
-        elif area == "speaking":
-            speaking_practice(store, q)
-        else:
-            choice_practice(store, q, task)
-        delete(q, q["id"] in grades)
+    # Stable per-task numbers order questions created in the same second.
+    # History and bookmark links can put one question first without hiding others.
+    questions.sort(key=lambda q: (q["id"] == question_id, q["number"]), reverse=True)
+    if question_id != questions[0]["id"]:
+        st.query_params["q"] = questions[0]["id"]
+    if area == "listening":
+        listening_settings()
+    with st.container(key="skill_question_list"):
+        for q in questions:
+            with st.container(border=True, key=f'question-pane-{q["id"]}'):
+                with st.container(horizontal=True, vertical_alignment="center",
+                                  key=f'question-heading-{q["id"]}'):
+                    with st.container():
+                        st.subheader(f'{task["title"]} #{q["number"]}', anchor=False)
+                        source = "Original sample" if q["provider"] == "Sample" else q["model"]
+                        st.caption(f'{timestamp(q["created"])} JST · {source}')
+                    bookmark(q)
+                if area == "writing":
+                    writing_ui.writing_practice(store, q, task, grades, link)
+                elif area == "speaking":
+                    speaking_practice(store, q)
+                else:
+                    choice_practice(store, q, task)
+                delete(q, q["id"] in grades)
+    if area == "writing":
+        writing_ui.live_word_counts()

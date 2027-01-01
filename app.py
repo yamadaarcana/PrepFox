@@ -93,10 +93,11 @@ def breadcrumb(prefix):
                 st.markdown(crumb,width="content")
 
 grades=work.setdefault("grades",{})
+study_jobs=work.setdefault("study_jobs",{}) if is_eiken else {}
 
 # Refresh only the controls during batches. Rebuilding the question list
 # while someone is typing can shift their form down the page.
-@st.fragment(run_every=1 if "generation_job" in work and work["generation_job"].total>1 else None)
+@st.fragment(run_every=1 if not is_eiken and "generation_job" in work and work["generation_job"].total>1 else None)
 def question_actions(prefix):
     busy="generation_job" in work
     with st.container(horizontal=True,wrap=False,vertical_alignment="bottom",gap="small"):
@@ -109,6 +110,14 @@ def question_actions(prefix):
 
 @st.fragment(run_every=.5)
 def background_status():
+    finished = [ident for ident, future in study_jobs.items() if future.done()]
+    for ident in finished:
+        try:
+            study_jobs.pop(ident).result()
+        except Exception as exc:
+            s[f"study-error-{ident}"] = eiken.error_message(exc)
+    if finished:
+        st.rerun()
     for ident,(future,answer) in list(grades.items()):
         if future.done():
             del grades[ident]
@@ -147,6 +156,14 @@ def background_status():
         if job.total==1 and page==pages["Study"] and scope==job.scope and scope not in SKILLS:
             go("Study",*job.saved[0])
         notice=("success",ui(f"問題を {len(job.saved)} 件生成しました。",f"Prompts generated · {len(job.saved)}"))
+    if is_eiken:
+        # Unmount the polling fragment once and refresh every saved question.
+        # Preserve an active writing draft when new prompts arrive.
+        if (job.saved and page == pages["Study"] and scope == job.scope
+                and not s.get(f"answer-text-{question_id}")):
+            st.query_params["q"] = job.saved[-1][1]
+        work["generation_notice"] = (*notice, [])
+        st.rerun()
     if job.total>1:
         # Stay inside this fragment, even on cancellation or partial failure.
         work["batch_status"]=notice
@@ -445,10 +462,11 @@ def activity_page():
 def logs_page():
     st.header("Logs",anchor=False)
     st.caption(ui("AI の問題生成・採点の実行記録。日時は日本標準時です。解答本文・AI の応答本文・API キーは記録しません。",
-                  "Generation and review requests in JST. Prompts, answers and API keys are excluded."))
+                  "AI requests in JST. Prompts, answers and API keys are excluded."))
     a,b=st.columns(2)
-    operation=a.selectbox(ui("処理","Operation"),["all","grading","generation"],
-                          format_func=lambda value:value.title() if is_eiken else {"all":"すべて","grading":"AI による採点","generation":"問題生成"}[value],
+    operations = ["all", "grading", "generation"] + (["study_help"] if is_eiken else [])
+    operation=a.selectbox(ui("処理","Operation"),operations,
+                          format_func=lambda value:value.replace("_"," ").title() if is_eiken else {"all":"すべて","grading":"AI による採点","generation":"問題生成"}[value],
                           key="logs-operation")
     status=b.selectbox(ui("ステータス","Status"),["all","error","retry","success","started"],
                        format_func=lambda value:value.title() if is_eiken else {"all":"すべて","error":"エラー","retry":"再試行","success":"成功","started":"開始"}[value],
@@ -517,7 +535,7 @@ def settings_page():
                     with st.spinner(ui("モデル一覧を取得中…","Looking up models…")): s[cat_key]=catalog(provider,key_from(s.nano_key))
                     st.success(ui(f'{len(s[cat_key])} 件のモデルを取得しました。利用可否はモデルごとに異なります。',f"Found {len(s[cat_key])} models."))
                 except ProviderError as exc: st.error(eiken.error_message(exc) if is_eiken else str(exc))
-    for (role,title),col in zip([("writer",ui("問題生成モデル","Prompt generation")),("evaluator",ui("採点モデル","Writing review"))],st.columns(2)):
+    for (role,title),col in zip([("writer",ui("問題生成モデル","Prompt generation")),("evaluator",ui("採点モデル","Writing review and study help"))],st.columns(2)):
         with col:
             st.subheader(title,anchor=False)
             provider=st.selectbox(ui("AI プロバイダー","AI provider"),PROVIDERS,index=PROVIDERS.index(prefs[f"{role}_provider"]),key=ui(f"{role}-provider",f"eiken-{role}-provider"))
@@ -573,11 +591,14 @@ work.pop("batch_status",None)
 if page in (pages["Questions"],pages["Logs"]):
     batch=work.get("generation_job")
     work["last_list_save"]=batch.saved[-1][1] if batch and batch.saved else None
-if "generation_job" in work or grades:
+if "generation_job" in work or grades or study_jobs:
     background_status()
 if "generation_notice" in work:
     notice=work.pop("generation_notice")
-    getattr(st,notice[0])(notice[1])
+    if is_eiken and notice[0] == "success":
+        st.toast(notice[1], icon=":material/check_circle:")
+    else:
+        getattr(st,notice[0])(notice[1])
     for i,(skill,ident) in enumerate(notice[2],1):
         link("Study",ui(f"問題 {i} · {SKILLS[skill]['title']}",f"Open {SKILLS[skill]['title'].lower()}"),skill,ident)
 page.run()

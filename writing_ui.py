@@ -14,24 +14,27 @@ def word_counter(answer, task):
     # Streamlit's native editor. Count locally between server reruns, including paste.
     low, high = task["words"]
     count = eiken.word_count(answer)
-    st.markdown(f'<div id="writing-count" data-low="{low}" data-high="{high}" '
+    st.markdown(f'<div class="writing-count" data-low="{low}" data-high="{high}" '
                 f'data-valid="{str(low <= count <= high).lower()}">{count} words · Target {low}–{high}</div>',
                 unsafe_allow_html=True)
+
+
+def live_word_counts():
     st.html(f"""<script>
     (() => {{
-      function refresh() {{
-        const box = document.querySelector(".st-key-writing_editor textarea");
-        const label = document.getElementById("writing-count");
-        if (!box || !label) return;
+      function refresh(box) {{
+        const editor = box.closest('[class*="st-key-writing_editor-"]');
+        const label = editor?.querySelector(".writing-count");
+        if (!label) return;
         const n = (box.value.match(/{eiken.WORD_PATTERN}/g) || []).length;
         const {{low, high}} = label.dataset;
         label.textContent = n + (n === 1 ? " word" : " words") + " · Target " + low + "–" + high;
         label.dataset.valid = n >= +low && n <= +high;
       }}
       if (window.prepfoxCount) document.removeEventListener("input", window.prepfoxCount);
-      window.prepfoxCount = refresh;
-      document.addEventListener("input", refresh);
-      refresh();
+      window.prepfoxCount = event => refresh(event.target);
+      document.addEventListener("input", window.prepfoxCount);
+      document.querySelectorAll('[class*="st-key-writing_editor-"] textarea').forEach(refresh);
     }})();
     </script>""", unsafe_allow_javascript=True)
 
@@ -62,7 +65,8 @@ def editor(store, q, task, grades, link):
     ident = q["id"]
     key = f"answer-text-{ident}"
     busy = ident in grades
-    failure = state.pop(f"failed-{ident}", None)
+    failure_key = f"failed-{ident}"
+    failure = state.get(failure_key)
     score = state.pop(f"graded-{ident}", None)
     if busy:
         state[key] = grades[ident][1]
@@ -70,10 +74,11 @@ def editor(store, q, task, grades, link):
         state[key] = failure[0]
     elif score is not None:
         state[key] = ""
-    with st.container(key="writing_editor"):
+    with st.container(key=f"writing_editor-{ident}"):
         answer = st.text_area("Your response", key=key, height=330 if task["id"] == eiken.SUMMARY else 290,
                               placeholder=f'Write your {task["title"].lower()} here…',
-                              max_chars=20000, disabled=busy, persist_state="session")
+                              max_chars=20000, disabled=busy, persist_state="session",
+                              on_change=state.pop, args=(failure_key, None))
         word_counter(answer, task)
         if st.button("Review my writing", type="primary", icon=":material/check_circle:",
                      key=f"review-{ident}", disabled=busy):
@@ -83,6 +88,7 @@ def editor(store, q, task, grades, link):
                 prefs = store.settings()
                 future = submit_grade(store, q, answer, prefs["evaluator_provider"],
                                       prefs["evaluator_model"], key_from(state.nano_key))
+                state.pop(failure_key, None)
                 grades[ident] = (future, answer)
                 st.rerun()
         if failure:
@@ -107,7 +113,7 @@ def writing_practice(store, q, task, grades, link):
         editor(store, q, task, grades, link)
     with st.expander(f'Sample answer · {eiken.word_count(q["expected"])} words'):
         prose(q["expected"])
-    attempts = store.attempts(q["id"])
+    attempts = q["attempts"]
     if attempts:
         st.subheader("Review history", anchor=False)
         for i, attempt in enumerate(attempts):

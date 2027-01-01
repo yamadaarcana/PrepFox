@@ -218,6 +218,12 @@ hr { border-color: var(--pf-border); margin: .6rem 0; }
   .prepfox-row-stats { justify-content:flex-start; }
   .prepfox-stats { gap:.15rem .8rem; }
   [class*="st-key-question-pane-"], [class*="st-key-hierarchy-row-"] { padding:.65rem .7rem !important; }
+  [data-testid="stForm"]:has([class*="st-key-study-prompt-"]) [data-testid="stHorizontalBlock"] {
+    display:grid; grid-template-columns:minmax(0,1fr);
+  }
+  [data-testid="stForm"]:has([class*="st-key-study-prompt-"]) [data-testid="stColumn"] {
+    width:100% !important;
+  }
   h2 { font-size:1.04rem !important; }
 }
 @media(prefers-reduced-motion:reduce) { .stApp * { transition:none !important; } }
@@ -254,9 +260,9 @@ hr { border-color: var(--pf-border); margin: .6rem 0; }
   .st-key-exam_title { display:none; }
 }
 .writing-prose { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.95rem; line-height:1.7; }
-.st-key-writing_editor textarea { font-size:1rem; line-height:1.65; }
-#writing-count { color:var(--pf-muted); font-variant-numeric:tabular-nums; font-size:.8rem; }
-#writing-count[data-valid="true"] { color:#84d6af; }
+[class*="st-key-writing_editor-"] textarea { font-size:1rem; line-height:1.65; }
+.writing-count { color:var(--pf-muted); font-variant-numeric:tabular-nums; font-size:.8rem; }
+.writing-count[data-valid="true"] { color:#84d6af; }
 
 /* Grade 1 uses native links so the table retains Streamlit navigation and drafts. */
 .st-key-outline-1, .st-key-outline-2 {

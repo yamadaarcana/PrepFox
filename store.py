@@ -143,9 +143,19 @@ class Store:
         finally:
             if os.path.exists(name): os.unlink(name)
 
-    def questions(self, prefix="", bookmarked=False):
+    def questions(self, prefix="", bookmarked=False, *, include_attempts=False):
         with self.transaction(False) as d:
-            return sorted([q for q in d["questions"] if in_scope(q["skill"],prefix) and (not bookmarked or q["bookmarked"])],key=lambda q:(datetime.fromisoformat(q["created"]),q["id"]),reverse=True)
+            rows = [q for q in d["questions"] if in_scope(q["skill"], prefix)
+                    and (not bookmarked or q["bookmarked"])]
+            if include_attempts:
+                # One consistent snapshot for all panes, without rereading the file per question.
+                by_id = {q["id"]: q for q in rows}
+                for q in rows:
+                    q["attempts"] = []
+                for attempt in reversed(d["attempts"]):
+                    if attempt["question_id"] in by_id:
+                        by_id[attempt["question_id"]]["attempts"].append(attempt)
+            return sorted(rows, key=lambda q: (datetime.fromisoformat(q["created"]), q["id"]), reverse=True)
 
     def question_rows(self, prefix="", bookmarked=False):
         """One row per question, with its latest saved answer timestamp."""
@@ -208,6 +218,16 @@ class Store:
             if not any(q["id"]==ident for q in d["questions"]): raise ValueError("問題が見つかりません")
             d["attempts"].append(dict(id=attempt_id,question_id=ident,answer=answer,score=evaluation["score"],evaluation=evaluation,provider=provider,model=model,created=now()))
         return attempt_id
+
+    def save_study_response(self, question_id, attempt_id, response, provider, model):
+        """Attach help only to its original attempt, even after retries or deletion."""
+        with self.transaction() as data:
+            for attempt in data["attempts"]:
+                if attempt["id"] == attempt_id and attempt["question_id"] == question_id:
+                    evaluation = attempt["evaluation"]
+                    if evaluation.get("study_prompt") and not evaluation.get("study_response"):
+                        evaluation.update(study_response=response, study_provider=provider, study_model=model)
+                    return
 
     def delete_question(self, ident):
         """Atomically delete one question, its bookmark, and every associated attempt."""

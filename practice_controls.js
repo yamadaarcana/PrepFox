@@ -42,12 +42,18 @@ export default function ({ parentElement, data }) {
   }
 
   const synth = window.speechSynthesis;
-  start.textContent = "Play audio";
+  const unavailable = data.pronunciation ? "Voice unavailable in this browser."
+                                         : "Audio unavailable. Open the transcript below.";
+  start.textContent = data.pronunciation ? "Listen" : "Play audio";
+  if (data.pronunciation) {
+    start.setAttribute("aria-label", "Listen to " + data.script);
+    reset.hidden = true;
+  }
   reset.textContent = "Stop";
   reset.disabled = true;
   if (!synth || !window.SpeechSynthesisUtterance) {
     start.disabled = true;
-    show("Audio unavailable. Open the transcript below.");
+    show(unavailable);
     return;
   }
   // Split long turns to prevent browser limits from cutting off the interview.
@@ -72,7 +78,7 @@ export default function ({ parentElement, data }) {
   }
   function speak(index) {
     if (index === parts.length) {
-      stop("Finished");
+      stop(data.pronunciation ? "" : "Finished");
       return;
     }
     const [text, speaker] = parts[index];
@@ -80,11 +86,15 @@ export default function ({ parentElement, data }) {
     const line = new SpeechSynthesisUtterance(text);
     active = line;
     line.lang = "en-US";
-    if (voices.length) line.voice = voices[speaker % voices.length];
+    if (data.pronunciation) {
+      const american = voices.find(v => /^en[-_]US$/i.test(v.lang));
+      if (american) line.voice = american;
+      line.rate = 0.85;
+    } else if (voices.length) line.voice = voices[speaker % voices.length];
     if (voices.length < 2 && speaker === 1) line.pitch = 1.17;
     line.onend = () => { if (active === line) speak(index + 1); };
     line.onerror = () => {
-      if (active === line) stop("Audio unavailable. Open the transcript below.");
+      if (active === line) stop(unavailable);
     };
     synth.speak(line);
   }

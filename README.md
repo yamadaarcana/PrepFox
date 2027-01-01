@@ -19,6 +19,8 @@ Reading and listening answers are checked against the saved key. The player uses
 
 In **Gap fill**, **Passage Q&A** and **Extended passage Q&A**, the answer choices appear below the passage. Select one of four options per item. Use the single optional study box to ask about the entire passage or specific numbered items. **Sentence completion** also has one optional box. Leave it blank to practice offline.
 
+Each **Sentence completion** result starts with the correct word or phrase and its American English pronunciation in the International Phonetic Alphabet (IPA), such as **allay** /əˈleɪ/. **Listen** plays the answer using your browser’s English voice. New exercises include the IPA in the answer key. For older exercises, PrepFox can estimate it with the offline eSpeak NG reader when installed. Written IPA and synthesized speech can differ, especially for words with multiple pronunciations.
+
 PrepFox saves the score first. If you enter a study question, the review model receives the text, questions, options, your selections, answer key and explanations together. Its reply appears with your attempt and cannot change the score. **Check again** starts a new attempt below the latest result. **Retry explanation** keeps the original attempt and score. Previously saved per-item explanations remain in your history.
 
 Speaking is self-reviewed. Recording requires microphone permission and HTTPS or localhost. Recordings can be replayed in the session. **Log speaking practice** saves the topic and optional notes without an audio file or a numeric grade.

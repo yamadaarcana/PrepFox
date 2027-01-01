@@ -54,6 +54,9 @@ class Grade1Test(unittest.TestCase):
             (g.PASSAGE, lambda s: s["items"].pop()),
             (g.EXTENDED, lambda s: s["items"][0].update(correct=0)),
             (g.SENTENCE, lambda s: s["items"][0].update(correct=True)),
+            (g.SENTENCE, lambda s: s.pop("pronunciation")),
+            (g.SENTENCE, lambda s: s.update(pronunciation="allay")),
+            (g.SENTENCE, lambda s: s.update(pronunciation="/ /")),
             (g.MONOLOGUE, lambda s: s["items"][0].update(options=["Only one"] * 4)),
             (g.INTERVIEW, lambda s: s.update(transcript=s["transcript"].replace("B: ", "A: "))),
             (g.DIALOGUE, lambda s: s.pop("transcript")),
@@ -127,6 +130,55 @@ class Grade1Test(unittest.TestCase):
                         self.assertEqual(len(app.radio[0].options), 5)
                     self.follow(app, name)
             self.follow(app, "Grade 1")
+
+    def test_sentence_pronunciation_first_after_check_and_retry(self):
+        sample = copy.deepcopy(SAMPLES[g.SENTENCE])
+        sample["question"] = "The committee decided to [1] the vote."
+        sample["items"][0].update(correct=2, options=["carry", "put off", "retire", "withdraw"],
+                                  explanation="To put off a decision means to postpone it.")
+        sample["pronunciation"] = "/pʊt ˈɔf/"
+        with patch("learning.ask", return_value=sample) as ask:
+            body, ref = eiken.generate(g.TASKS[g.SENTENCE], "ChatGPT", "test")
+            self.assertIn("IPA", ask.call_args.args[2])
+            self.assertIn("pronunciation", ask.call_args.kwargs["schema"]["required"])
+        store = Store(exam="eiken")
+        ident = store.add_question(g.SENTENCE, body, ref, "ChatGPT", "test")
+        app = self.open(g.SENTENCE)
+        self.assertFalse(any("sentence-pronunciation" in h.proto.body for h in app.get("html")))
+        with patch("learning.ask") as ask, patch("listening_audio.transcribe") as transcribe:
+            for count, choice in enumerate((1, 2), 1):
+                app.radio[0].set_value(choice)
+                app.button(key=f"check-{ident}-{count-1}").click().run()
+                self.assertFalse(app.exception)
+                latest = store.attempts(ident)[0]
+                pane = next(x for x in app.get("flex_container")
+                            if x.proto.id.endswith("-attempt-pane-" + latest["id"]))
+                first = pane.get("html")[0].proto.body
+                self.assertIn("put off", first)
+                self.assertIn(sample["pronunciation"], first)
+                self.assertEqual(sum(sample["pronunciation"] in h.proto.body for h in app.get("html")), count)
+            ask.assert_not_called()
+            transcribe.assert_not_called()
+        self.assertEqual([a["score"] for a in store.attempts(ident)], [1, 0])
+
+    def test_older_sentence_uses_correct_option_for_offline_pronunciation(self):
+        store = Store(exam="eiken")
+        ref = copy.deepcopy(store.questions(g.SENTENCE)[0]["expected"])
+        ref.pop("pronunciation")
+        ref["items"][0]["options"][2] = "alleviate"
+        ident = store.add_question(g.SENTENCE, "The new policy might [1] the shortage.", ref, "ChatGPT", "test")
+        store.add_attempt(ident, "1", dict(choices=[1], score=0, max_score=1), "Local", "Answer key")
+        snapshot = store.path.read_bytes()
+        with patch("practice_ui.find_spec", return_value=True), \
+                patch("listening_audio.transcribe", return_value="əˈliːvieɪt") as transcribe:
+            app = self.open(g.SENTENCE)
+            transcribe.assert_called_once_with("alleviate")
+            self.assertTrue(any("/əˈliːvieɪt/" in h.proto.body for h in app.get("html")))
+        with patch("listening_audio.transcribe", side_effect=OSError("No engine")):
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any("Correct answer · 3. alleviate" in h.proto.body for h in app.get("html")))
+        self.assertEqual(snapshot, store.path.read_bytes())
 
     def test_sentence_study_help_and_retry_are_independent_of_scoring(self):
         app = self.open(g.SENTENCE)
@@ -407,6 +459,7 @@ class Grade1Test(unittest.TestCase):
 
     @unittest.skipUnless(find_spec("espeakng_loader"), "Optional server voice unavailable")
     def test_offline_playback(self):
+        self.assertIn("eɪ", listening_audio.transcribe("allay"))
         data = SAMPLES[g.DIALOGUE]
         audio = listening_audio.render(data["transcript"], [data["items"][0]["stem"]])
         with wave.open(io.BytesIO(audio)) as wav:

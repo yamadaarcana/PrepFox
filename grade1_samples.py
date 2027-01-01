@@ -9,6 +9,7 @@ def item(stem, correct, options, explanation):
 SAMPLES = {
     g.SENTENCE: dict(
         question="The independent audit did little to [1] investors’ fears. Its authors had examined only the company’s most profitable division.",
+        pronunciation="/əˈleɪ/",
         items=[item("Gap 1", 3, ["vindicate", "exacerbate", "allay", "elicit"],
                     "To allay fears is to ease them. The narrow scope of the audit explains why it failed to reassure investors.")]),
     g.GAPS: dict(

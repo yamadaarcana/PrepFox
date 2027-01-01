@@ -1,4 +1,5 @@
 """Multiple-choice practice and self-reviewed interviews."""
+from html import escape
 from importlib.util import find_spec
 from pathlib import Path
 from subprocess import SubprocessError
@@ -6,6 +7,7 @@ from subprocess import SubprocessError
 import streamlit as st
 
 import grade1 as g
+from grade1_samples import SAMPLES
 from jobs import submit_study_help
 from providers import key_from
 import listening_audio
@@ -180,12 +182,32 @@ def show_study_help(store, q, attempt, item_number=None):
             st.rerun()
 
 
+def sentence_pronunciation(q, attempt_id, word):
+    ipa = q["expected"].get("pronunciation")
+    if not ipa and q["expected"]["items"] == SAMPLES[g.SENTENCE]["items"]:
+        ipa = SAMPLES[g.SENTENCE]["pronunciation"]
+    if not ipa and find_spec("espeakng_loader") is not None:
+        try:
+            estimate = listening_audio.transcribe(word)
+            if estimate:
+                ipa = f"/{estimate}/"
+        except (OSError, ValueError, SubprocessError):
+            pass  # A missing voice must never prevent answer review.
+    with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+        st.html(f'<div class="sentence-pronunciation"><strong>{escape(word)}</strong> '
+                f'<span>{escape(ipa or "")}</span></div>', width="content")
+        controls(data={"script": word, "questions": [], "pronunciation": True},
+                 key=f"pronounce-{attempt_id}")
+
+
 def choice_review(store, q, attempt):
     skill = q["skill"]
     items = q["expected"]["items"]
     for number, (item, selected) in enumerate(zip(items, attempt["evaluation"]["choices"]), 1):
         answer = item["correct"]
-        if skill != g.SENTENCE:
+        if skill == g.SENTENCE:
+            sentence_pronunciation(q, attempt["id"], item["options"][answer - 1])
+        else:
             label = "Gap" if skill == g.GAPS else "Question"
             status = "Correct" if selected == answer else "Incorrect"
             st.markdown(f"**{label} {number} · {status}**")

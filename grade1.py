@@ -84,7 +84,11 @@ CARD = object_schema({"topic": TEXT, "questions": STRINGS})
 
 # Keep provider schemas small. The same validator checks bundled and generated sets.
 SPECS = {
-    SENTENCE: "One or two natural sentences testing advanced vocabulary. Mark exactly one gap with [1]. Use 'Gap 1' as the stem.",
+    SENTENCE: "One or two natural sentences testing advanced vocabulary. Mark exactly one gap with [1]. "
+              "Use 'Gap 1' as the stem. In pronunciation, give only the American English IPA of the "
+              "correct word or full phrase as used in this specific sentence. Include lexical stress "
+              "for multisyllabic words, between forward slashes, for example /əˈleɪ/. "
+              "Keep the pronunciation out of the question, options and explanation.",
     GAPS: "A coherent 220–320 word passage. Mark gaps [1], [2], [3] in order. Use Gap 1, Gap 2 and Gap 3 as stems.",
     PASSAGE: "A 350–480 word passage. Test detail, inference and the author's purpose.",
     EXTENDED: "A 550–750 word passage. Test argument, evidence, inference and the author's purpose.",
@@ -101,6 +105,8 @@ SPECS = {
 
 
 def fields(skill):
+    if skill == SENTENCE:
+        return {"items": ITEMS, "pronunciation": TEXT}
     if skill == CONVERSATION:
         return {"followup": TEXT}
     if skill == SPEECH:
@@ -147,6 +153,10 @@ def validate(skill, result):
     if skill in (GAPS, PASSAGE, EXTENDED):
         require(len(body.split()) >= {GAPS: 110, PASSAGE: 200, EXTENDED: 400}[skill])
     ref = {"items": []}
+    if skill == SENTENCE:
+        ipa = required_text(result["pronunciation"], "pronunciation", 240)
+        require(re.fullmatch(r"/[^/\r\n]+/", ipa) and any(ch.isalpha() for ch in ipa))
+        ref["pronunciation"] = ipa
     if task["area"] == "listening":
         transcript = required_text(result["transcript"], "transcript", 6000)
         require(30 <= len(transcript.split()) <= 800 and len(transcript.splitlines()) <= 60)

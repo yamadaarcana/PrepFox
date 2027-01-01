@@ -260,6 +260,8 @@ hr { border-color: var(--pf-border); margin: .6rem 0; }
   .st-key-exam_title { display:none; }
 }
 .writing-prose { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.95rem; line-height:1.7; }
+.sentence-pronunciation { font-size:1.12rem; line-height:1.6; overflow-wrap:anywhere; }
+.sentence-pronunciation span { margin-left:.3rem; color:var(--pf-accent); font-family:"DejaVu Sans",sans-serif; }
 [class*="st-key-writing_editor-"] textarea { font-size:1rem; line-height:1.65; }
 .writing-count { color:var(--pf-muted); font-variant-numeric:tabular-nums; font-size:.8rem; }
 .writing-count[data-valid="true"] { color:#84d6af; }

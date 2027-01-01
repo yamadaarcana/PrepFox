@@ -1,5 +1,38 @@
 # PrepFox
 
+## EIKEN Grade 1 writing
+
+On the `development` branch, choose **EIKEN Grade 1** in the header or open [writing practice](http://127.0.0.1:8504/?exam=eiken). Existing AWS links still open AWS. Both writing tasks include an original sample prompt and a sample answer for practice without an AI connection.
+
+| Task | What to write | Target |
+| --- | --- | --- |
+| Part 4 · Summary | Summarize the article in your own words, preserving the main argument and qualifications. | 90–110 words |
+| Part 5 · Essay | Develop a position with three supporting reasons, an introduction and a conclusion. | 200–240 words |
+
+**Generate prompt** creates one to five new exercises for the selected task. Find saved prompts under **History** or use **Older** and **Newer**. A draft stays with its prompt during the current session. Save a copy before refreshing the browser or stopping the server. The live counter treats contractions and hyphenated words as single words.
+
+Choose the generation and review models in **Settings**. **Review my writing** sends your answer and prompt to the selected provider. AI requests can use credits and malformed replies may trigger one retry. You can request feedback outside the target length. Each review includes a model response and four practice scores for content, organization, vocabulary and grammar. Each category is worth up to 8 points. The total out of 32 is an unofficial practice measure and does not predict a CSE score or exam result.
+
+EIKEN stores prompts, saved reviews, bookmarks and model choices in `.prepfox/eiken-grade1.json` and diagnostics in `.prepfox/eiken-grade1-ai.jsonl`. Both files respect `PREPFOX_DATA_DIR`. AWS continues using `study.json` and `ai.jsonl` without migration. Back up the entire data directory with the server stopped. Keep it out of Git.
+
+See the [EIKEN Grade 1 test format](https://www.eiken.or.jp/eiken/en/grades/grade_1/), [exam materials](https://www.eiken.or.jp/eiken/exam/grade_1/index.html) and [writing criteria](https://www.eiken.or.jp/eiken/exam/2016scoring_w_info.html).
+
+### Run the development branch
+
+Stop the running server with Ctrl+C. In an existing checkout, run the following commands.
+
+```bash
+cd ~/yamada_arcana/PrepFox
+git fetch origin
+git switch development
+git pull --ff-only origin development
+bash run.sh 8504
+```
+
+The script uses the configured Tailscale account and defaults to HTTPS port 8500. For local practice only, use `PREPFOX_LOCAL_ONLY=1 bash run.sh 8504` instead. For an existing private route on a different HTTPS port, supply that port as the second argument.
+
+## AWS SAP-C03
+
 AWS 認定ソリューションアーキテクト – プロフェッショナル（SAP-C03）の AI 学習支援ツールです。AWS 公式試験シミュレーターではありません。
 
 ## Ubuntu での初回起動
@@ -9,7 +42,7 @@ Python 3.11 以上（venv を含む）、Git、認証済みの Tailscale が必�
 ```bash
 mkdir -p ~/yamada_arcana
 cd ~/yamada_arcana
-git clone https://github.com/yamadaarcana/PrepFox.git
+git clone --branch development https://github.com/yamadaarcana/PrepFox.git
 cd PrepFox
 bash run.sh 8504 8444
 ```
@@ -24,7 +57,9 @@ bash run.sh 8504 8444
 
 ```bash
 cd ~/yamada_arcana/PrepFox
-git pull --ff-only origin main
+git fetch origin
+git switch development
+git pull --ff-only origin development
 bash run.sh 8504 8444
 ```
 

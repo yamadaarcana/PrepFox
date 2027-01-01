@@ -25,7 +25,16 @@ def timestamp(value):
 def in_scope(skill, prefix):
     return not prefix or skill == prefix or skill.startswith(prefix+".")
 
-def initial_data():
+def initial_data(exam="aws"):
+    if exam == "eiken":
+        from eiken import SAMPLES
+        questions = [
+            dict(id=f"sample-{skill}", skill=skill, body=body, expected=expected,
+                 provider="Sample", model="Original practice", created=now(),
+                 bookmarked=False, difficulty=DEFAULT_DIFFICULTY, number=1)
+            for skill, (body, expected) in SAMPLES.items()
+        ]
+        return {"schema":1, "exam":"eiken", "questions":questions, "attempts":[], "settings":DEFAULTS.copy()}
     questions = []
     for ident, skill, body, expected in [
         ("sample-0012", "1.1.1", "あるオンライン小売企業は、注文の作成、変更、取消イベントを非同期に処理するシステムを AWS 上で運用しています。セール時には通常の約10倍のイベントが発生し、現在は複数のワーカーで処理するため、同じ顧客の注文変更と取消が逆順に処理されることがあります。ワーカーが処理完了の通知を送信する前に停止し、同じ注文の出荷が重複する障害も発生しています。\n\n企業は顧客ごとの順序を維持し、顧客間では処理を並列化したいと考えています。ワーカーの一時停止時にもイベントを失わず、重複出荷を防止する必要があります。メッセージング基盤の運用負荷は最小限に抑えます。どの AWS サービスと処理方式を組み合わせるべきですか。選択理由と障害時の動作も説明してください。", "Amazon SQS FIFO キューを使用し、顧客 ID を MessageGroupId に設定してグループ単位の順序を維持する。複数のグループは並行処理できる。イベント固有 ID を MessageDeduplicationId に使用し、5 分間の送信重複排除を活用する。受信側では処理済みイベント ID を耐久性のあるストアに保存し、条件付き書き込み等で冪等性を確保する。出荷処理にも同じ冪等性キーを渡すなど、外部副作用の二重実行を防ぐ。可視性タイムアウトを処理時間に合わせ、成功後にのみメッセージを削除する。失敗時の再配信と DLQ の運用（順序への影響も含む）を説明する。標準キューは順序保証がないため要件に適さない。"),
@@ -35,14 +44,17 @@ def initial_data():
     return {"schema":1,"questions":questions,"attempts":[],"settings":DEFAULTS.copy()}
 
 class Store:
-    def __init__(self, path=None):
+    def __init__(self, path=None, *, exam="aws"):
+        filename = {"aws":"study.json", "eiken":"eiken-grade1.json"}[exam]
+        self.exam = exam
         base=Path(os.environ.get("PREPFOX_DATA_DIR", Path(__file__).parent / ".prepfox"))
-        self.path=Path(path) if path else base/"study.json"
+        self.path=Path(path) if path else base/filename
         self.path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         self.lock=self.path.with_suffix(self.path.suffix+".lock")
         # Only initialize if absent; never silently replace corrupt data.
         with self.transaction() as data:
-            self._localize_samples(data)
+            if self.exam == "aws":
+                self._localize_samples(data)
             self._number_questions(data)
 
     @staticmethod
@@ -88,9 +100,11 @@ class Store:
         with os.fdopen(fd,"w") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX if write else fcntl.LOCK_SH)
             absent=not self.path.exists()
-            data=initial_data() if absent else json.loads(self.path.read_text(encoding="utf-8"))
+            data=initial_data(self.exam) if absent else json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(data,dict) or data.get("schema")!=1 or not isinstance(data.get("questions"),list) or not isinstance(data.get("attempts"),list) or not isinstance(data.get("settings"),dict):
                 raise ValueError("PrepFox の JSON ファイルが破損しているか、未対応の形式です。バックアップを復元してください。")
+            if data.get("exam", "aws") != self.exam:
+                raise ValueError("This file belongs to a different exam.")
             before=json.dumps(data,ensure_ascii=False,sort_keys=True) if write else None
             yield data
             if write and (absent or before!=json.dumps(data,ensure_ascii=False,sort_keys=True)):

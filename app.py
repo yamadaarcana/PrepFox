@@ -5,36 +5,47 @@ from datetime import date, datetime
 from html import escape
 from pathlib import Path
 import streamlit as st
+import eiken
+import writing_ui
 from learning import RUBRIC, RUBRIC_LABELS
 from jobs import Batch, submit_grade
 from diagnostics import read_logs
 from difficulty import DIFFICULTIES, difficulty_label
 from providers import CODEX_MODELS, NANO_MODELS, PROVIDERS, ProviderError, catalog, key_from
 from store import Store, timestamp, JST
-from syllabus import DOMAINS, SKILLS, EXAM_URL, skill_ids
+from syllabus import DOMAINS, SKILLS as AWS_SKILLS, EXAM_URL, skill_ids
 
 st.set_page_config(page_title="PrepFox", page_icon="🦊", layout="wide")
 # Keep presentation separate from routing and learning logic.
 st.markdown("<style>" + Path(__file__).with_name("style.css").read_text(encoding="utf-8") + "</style>",
             unsafe_allow_html=True)
+writing = st.query_params.get("exam") == "eiken"
+exam = "eiken" if writing else "aws"
+SKILLS = eiken.TASKS if writing else AWS_SKILLS
+
+def ui(aws, english):
+    return english if writing else aws
+
 try:
-    store=Store()
+    store=Store(exam=exam)
 except (OSError, ValueError):
-    st.error("学習データを開けません。JSON ファイルの権限と形式を確認し、必要に応じてバックアップを復元してください。")
+    st.error(ui("学習データを開けません。JSON ファイルの権限と形式を確認し、必要に応じてバックアップを復元してください。",
+                "Cannot open EIKEN data. Check file permissions and the JSON format."))
     st.stop()
 
 s=st.session_state
+work=s.setdefault("eiken_work", {}) if writing else s
 for key,value in {"nano_key":"","catalog_chat":list(CODEX_MODELS),"catalog_nano":list(NANO_MODELS)}.items():
     if key not in s: s[key]=value
 prefs=store.settings()
 bookmark_count=len(store.questions(bookmarked=True))
-EXAM_TITLE="AWS 認定ソリューションアーキテクト – プロフェッショナル（SAP-C03）"
+EXAM_TITLE=ui("AWS 認定ソリューションアーキテクト – プロフェッショナル（SAP-C03）", "EIKEN Grade 1 · Writing")
 raw_scope=st.query_params.get("scope","")
-scope=raw_scope if raw_scope in SKILLS or (raw_scope and skill_ids(raw_scope)) else ""
+scope=raw_scope if raw_scope in SKILLS or (not writing and raw_scope and skill_ids(raw_scope)) else ""
 question_id=st.query_params.get("q","")
 
 def route_params(scope="", question_id=None):
-    return {**({"scope":scope} if scope else {}), **({"q":question_id} if question_id else {})}
+    return {**({"exam":"eiken"} if writing else {}), **({"scope":scope} if scope else {}), **({"q":question_id} if question_id else {})}
 
 def go(page, scope="", question_id=None):
     st.switch_page(pages[page],query_params=route_params(scope,question_id))
@@ -77,19 +88,19 @@ def breadcrumb(prefix):
             else:
                 st.markdown(crumb,width="content")
 
-grades=s.setdefault("grades",{})
+grades=work.setdefault("grades",{})
 
 # Refresh only the controls during batches. Rebuilding the question list
 # while someone is typing can shift their form down the page.
-@st.fragment(run_every=1 if "generation_job" in s and s.generation_job.total>1 else None)
+@st.fragment(run_every=1 if "generation_job" in work and work["generation_job"].total>1 else None)
 def question_actions(prefix):
-    busy="generation_job" in s
+    busy="generation_job" in work
     with st.container(horizontal=True,wrap=False,vertical_alignment="bottom",gap="small"):
-        generate=st.button(f"問題を生成（{difficulty_label(prefs['difficulty'])}）",key=f"gen-{prefix}",
+        generate=st.button(ui(f"問題を生成（{difficulty_label(prefs['difficulty'])}）","Generate prompt"),key=f"gen-{prefix}",
                            type="primary",icon=":material/auto_awesome:",disabled=busy)
-        quantity=st.selectbox("数量",range(1,6),key=f"quantity-{prefix}",width=82,disabled=busy)
+        quantity=st.selectbox(ui("数量","Quantity"),range(1,6),key=f"quantity-{prefix}",width=82,disabled=busy)
     if generate and not busy:
-        s.generation_job=Batch(store,prefix,quantity,prefs,key_from(s.nano_key))
+        work["generation_job"]=Batch(store,prefix,quantity,prefs,key_from(s.nano_key))
         st.rerun()
 
 @st.fragment(run_every=.5)
@@ -100,43 +111,44 @@ def background_status():
             try:
                 s[f"graded-{ident}"]=future.result()
             except Exception as exc:
-                message=str(exc) if isinstance(exc,ProviderError) else "処理に失敗しました。"
+                message=eiken.error_message(exc) if writing else (str(exc) if isinstance(exc,ProviderError) else "処理に失敗しました。")
                 s[f"failed-{ident}"]=(answer,message)
             st.rerun()
     if grades:
-        st.caption(f"AI 採点中 · {len(grades)} 件")
-    job=s.get("generation_job")
+        st.caption(ui(f"AI 採点中 · {len(grades)} 件",f"Reviews in progress · {len(grades)}"))
+    job=work.get("generation_job")
     if not job:
-        if "batch_status" in s:
-            level,message=s.batch_status
+        if "batch_status" in work:
+            level,message=work["batch_status"]
             getattr(st,level)(message)
         return
     running=job.worker.is_alive()
     # Only refresh list views. A Study form can contain an unsubmitted draft.
-    if page in (pages["Questions"],pages["Logs"]) and job.saved and s.get("last_list_save")!=job.saved[-1][1]:
+    if page in (pages["Questions"],pages["Logs"]) and job.saved and work.get("last_list_save")!=job.saved[-1][1]:
         st.rerun()
     if running:
         with st.container(horizontal=True,vertical_alignment="center"):
-            st.caption(f"{job.model} で問題を生成中…  {len(job.saved)+len(job.errors)}/{job.total}")
-            if st.button("生成を停止",key="cancel-generation",icon=":material/stop_circle:"):
+            st.caption(ui(f"{job.model} で問題を生成中…", f"Generating with {job.model}…") + f"  {len(job.saved)+len(job.errors)}/{job.total}")
+            if st.button(ui("生成を停止","Stop generation"),key="cancel-generation",icon=":material/stop_circle:"):
                 job.cancel()
             else:
                 return
-    s.pop("generation_job",None)
+    work.pop("generation_job",None)
     if job.cancelled:
-        notice=("info",f"問題生成を停止しました。保存済み：{len(job.saved)} 件")
+        notice=("info",ui(f"問題生成を停止しました。保存済み：{len(job.saved)} 件",f"Generation stopped. Saved {len(job.saved)}."))
     elif job.errors:
-        notice=("error",f"保存済み：{len(job.saved)} 件 · 失敗：{len(job.errors)} 件 · {job.errors[0]}")
+        notice=("error",ui(f"保存済み：{len(job.saved)} 件 · 失敗：{len(job.errors)} 件 · {job.errors[0]}",
+                           f"Saved {len(job.saved)} · Failed {len(job.errors)} · {job.errors[0]}"))
     else:
         if job.total==1 and page==pages["Study"] and scope==job.scope and scope not in SKILLS:
             go("Study",*job.saved[0])
-        notice=("success",f"問題を {len(job.saved)} 件生成しました。")
+        notice=("success",ui(f"問題を {len(job.saved)} 件生成しました。",f"Prompts generated · {len(job.saved)}"))
     if job.total>1:
         # Stay inside this fragment, even on cancellation or partial failure.
-        s.batch_status=notice
+        work["batch_status"]=notice
         getattr(st,notice[0])(notice[1])
         return
-    s.generation_notice=(*notice,list(job.saved))
+    work["generation_notice"]=(*notice,list(job.saved))
     st.rerun()
 
 def hierarchy_row(item):
@@ -150,6 +162,9 @@ def hierarchy_row(item):
             stats_html(item["id"])
 
 def study():
+    if writing:
+        writing_ui.practice(store, scope, question_id, grades, link, question_actions, bookmark_button, delete_panel)
+        return
     prefix=scope
     breadcrumb(prefix)
     if not prefix:
@@ -186,12 +201,20 @@ def question_preview(q):
     return body if len(body)<=120 else body[:120]+"…"
 
 
+def skill_name(ident):
+    if ident not in SKILLS:
+        return ident or "—"
+    item = SKILLS[ident]
+    return f'Part {item["part"]} · {item["title"]}' if writing else f'{ident} · {item["title"]}'
+
+
 def question_table(rows, name):
     widths=[.6,1.6,1.6,2.1,.75,4]
     with st.container(key=f"qtable-{name}"):
         with st.container(key=f"qtable-header-{name}"):
             for column,label in zip(st.columns(widths,gap="small",wrap=False),
-                                    ("#","回答日時","作成日時","スキル","問題#","問題文")):
+                                    ui(("#","回答日時","作成日時","スキル","問題#","問題文"),
+                                       ("#","Answered","Created","Task","No.","Prompt"))):
                 column.markdown(f"**{label}**")
         for q in rows:
             with st.container(key=f'qtable-row-{q["id"]}'):
@@ -199,10 +222,10 @@ def question_table(rows, name):
                     widths,gap="small",vertical_alignment="center",wrap=False)
                 with arrow:
                     link("Study","→",q["skill"],q["id"],width="stretch",
-                         help=f'{q["skill"]} · #{q["number"]} を開く')
+                         help=ui(f'{q["skill"]} · #{q["number"]} を開く',f'Open prompt #{q["number"]}'))
                 answered.markdown(timestamp(q["answered_at"]) if q["answered_at"] else "—")
                 created.markdown(timestamp(q["created"]))
-                skill_col.markdown(f'{q["skill"]} · {SKILLS[q["skill"]]["title"]}')
+                skill_col.markdown(skill_name(q["skill"]))
                 number.markdown(f'#{q["number"]}')
                 preview.text(question_preview(q))
 
@@ -243,12 +266,12 @@ def render_attempt(attempt, number, older=False):
 
 def questions_page():
     prefix=scope
-    if prefix:
+    if prefix and not writing:
         breadcrumb(prefix)
     available=store.question_rows(prefix)
     if not available:
-        st.info("この範囲に保存済みの問題はありません。")
-        link("Study","学習",prefix)
+        st.info(ui("この範囲に保存済みの問題はありません。","No saved prompts yet."))
+        link("Study",ui("学習","Practice"),prefix)
         return
     page_size=20
     total_pages=(len(available)+page_size-1)//page_size
@@ -270,11 +293,11 @@ def questions_page():
 
     if total_pages>1:
         with st.container(horizontal=True,vertical_alignment="center",gap="small",key="history_pagination"):
-            if st.button("前へ",key="history-prev",icon=":material/chevron_left:",
+            if st.button(ui("前へ","Previous"),key="history-prev",icon=":material/chevron_left:",
                          disabled=current_page==1):
                 change_page(current_page-1)
-            st.caption(f"{start+1}–{end} / {len(available)} 件  ·  {current_page}/{total_pages}")
-            if st.button("次へ",key="history-next",icon=":material/chevron_right:",
+            st.caption(f"{start+1}–{end} / {len(available)}" + ui(" 件","") + f"  ·  {current_page}/{total_pages}")
+            if st.button(ui("次へ","Next"),key="history-next",icon=":material/chevron_right:",
                          disabled=current_page==total_pages):
                 change_page(current_page+1)
     question_table(available[start:end],"history")
@@ -285,6 +308,31 @@ def legacy_answer_redirect():
     q=store.get_question(question_id) if question_id else None
     go("Study",q["skill"] if q else scope,q["id"] if q else None)
 
+def bookmark_button(q):
+    state="on" if q["bookmarked"] else "off"
+    icon=":material/bookmark:"
+    help_text=ui("ブックマークを解除","Remove bookmark") if q["bookmarked"] else ui("ブックマークに追加","Add bookmark")
+    with st.container(horizontal=True,width="content",horizontal_alignment="right",key=f'bookmark-{state}-{q["id"]}'):
+        if st.button("",icon=icon,help=help_text,type="tertiary",key=f'bookmark-{q["id"]}'):
+            store.bookmark(q["id"],not q["bookmarked"])
+            st.rerun()
+
+def delete_panel(q, busy):
+    with st.expander(ui("削除","Delete"),key=f'delete-panel-{q["id"]}',icon=":material/delete_outline:"):
+        st.warning(ui("この問題とすべての解答・採点結果・ブックマークを削除します。元に戻せません。",
+                      "Permanently delete this prompt, all responses, reviews and its bookmark."))
+        confirmed=st.checkbox(ui("確認しました","Confirm deletion"),key=f'confirm-{q["id"]}')
+        if st.button(ui("削除","Delete"),icon=":material/delete_outline:",disabled=busy or not confirmed,key=f'delete-{q["id"]}'):
+            try:
+                store.delete_question(q["id"])
+            except (OSError,ValueError):
+                st.error(ui("削除できませんでした。保存領域を確認してください。","Deletion failed. Check file permissions."))
+            else:
+                if question_id==q["id"] and "q" in st.query_params:
+                    del st.query_params["q"]
+                st.rerun()
+
+
 def render_question(q):
     skill=SKILLS[q["skill"]]
     with st.container(border=True,key=f'question-pane-{q["id"]}'):
@@ -292,13 +340,7 @@ def render_question(q):
             with st.container(width="stretch"):
                 st.subheader(question_number(q),anchor=False)
                 st.caption(f'{timestamp(q["created"])} JST · {skill["title"]} · 難易度：{difficulty_label(q.get("difficulty"))}')
-            state="on" if q["bookmarked"] else "off"
-            icon=":material/bookmark:"
-            help_text="ブックマークを解除" if q["bookmarked"] else "ブックマークに追加"
-            with st.container(horizontal=True,width="content",horizontal_alignment="right",key=f'bookmark-{state}-{q["id"]}'):
-                if st.button("",icon=icon,help=help_text,type="tertiary",key=f'bookmark-{q["id"]}'):
-                    store.bookmark(q["id"],not q["bookmarked"])
-                    st.rerun()
+            bookmark_button(q)
         st.write(q["body"])
         st.caption("生成元：サンプル問題" if q["provider"]=="Sample" else f'生成モデル：{q["provider"]} / {q["model"]}')
         notice_key=f'graded-{q["id"]}'
@@ -337,30 +379,19 @@ def render_question(q):
             else:
                 with st.expander(f'解答 #{number} · {timestamp(a["created"])} · {a["score"]}/100'):
                     render_attempt(a,number,older=True)
-        with st.expander("削除",key=f'delete-panel-{q["id"]}',icon=":material/delete_outline:"):
-            st.warning("この問題とすべての解答・採点結果・ブックマークを削除します。元に戻せません。")
-            confirmed=st.checkbox("確認しました",key=f'confirm-{q["id"]}')
-            if st.button("削除",icon=":material/delete_outline:",disabled=busy or not confirmed,key=f'delete-{q["id"]}'):
-                try:
-                    store.delete_question(q["id"])
-                except (OSError,ValueError):
-                    st.error("削除できませんでした。保存領域を確認してください。")
-                else:
-                    if question_id==q["id"] and "q" in st.query_params:
-                        del st.query_params["q"]
-                    st.rerun()
+        delete_panel(q, busy)
 
 def bookmarks_page():
-    st.header("ブックマーク",anchor=False)
+    st.header(ui("ブックマーク","Bookmarks"),anchor=False)
     questions=store.question_rows(bookmarked=True)
     if not questions:
-        st.info("ブックマークした問題をここから復習できます。")
+        st.info(ui("ブックマークした問題をここから復習できます。","Bookmark a prompt to revisit it here."))
         return
     question_table(questions,"bookmarks")
 
 
 def activity_page():
-    st.header("活動履歴",anchor=False)
+    st.header(ui("活動履歴","Activity"),anchor=False)
     today=datetime.now(JST).date()
     try:
         selected=date.fromisoformat(st.query_params.get("month",today.strftime("%Y-%m"))+"-01")
@@ -374,15 +405,16 @@ def activity_page():
         st.rerun()
 
     counts=store.daily_answer_counts(selected.year,selected.month)
-    month_title=f"{selected.year}年{selected.month}月"
+    month_title=ui(f"{selected.year}年{selected.month}月",selected.strftime("%B %Y"))
     with st.container(horizontal=True,vertical_alignment="center",gap="small",key="activity_month_nav"):
-        if st.button("‹",key="activity-prev",help="前月",disabled=selected==date.min):
+        if st.button("‹",key="activity-prev",help=ui("前月","Previous month"),disabled=selected==date.min):
             change_month(-1)
         st.subheader(month_title,anchor=False,width="content")
-        if st.button("›",key="activity-next",help="翌月",disabled=selected==date(9999,12,1)):
+        if st.button("›",key="activity-next",help=ui("翌月","Next month"),disabled=selected==date(9999,12,1)):
             change_month(1)
-    st.caption(f"月間回答数：{sum(counts.values())} 件　·　学習日数：{len(counts)} 日（JST）")
-    weekdays=("日","月","火","水","木","金","土")
+    st.caption(ui(f"月間回答数：{sum(counts.values())} 件　·　学習日数：{len(counts)} 日（JST）",
+                  f"Attempts {sum(counts.values())} · Days practiced {len(counts)} (JST)"))
+    weekdays=ui(("日","月","火","水","木","金","土"),("Sun","Mon","Tue","Wed","Thu","Fri","Sat"))
     header="".join(f'<th scope="col">{day}</th>' for day in weekdays)
     weeks=[]
     for week in calendar.Calendar(firstweekday=6).monthdayscalendar(selected.year,selected.month):
@@ -394,34 +426,35 @@ def activity_page():
             count=counts.get(day,0)
             cell_date=selected.replace(day=day)
             classes="activity-day"+(" activity-answered" if count else "")+(" activity-today" if cell_date==today else "")
-            label=f"{cell_date.isoformat()}：回答 {count} 件"
+            label=ui(f"{cell_date.isoformat()}：回答 {count} 件", f"{cell_date.isoformat()} · {count} attempts")
             cells.append(f'<td class="{classes}" aria-label="{label}" data-date="{cell_date.isoformat()}">'
                          f'<div class="activity-day-number">{day}</div>'
                          f'<div class="activity-count">{count}</div></td>')
         weeks.append("<tr>"+"".join(cells)+"</tr>")
-    st.markdown(f'<table class="prepfox-activity-calendar" aria-label="{month_title}の回答数">'
+    st.markdown(f'<table class="prepfox-activity-calendar" aria-label="{month_title}{ui("の回答数"," attempts")}">'
                 f'<thead><tr>{header}</tr></thead><tbody>{"".join(weeks)}</tbody></table>',unsafe_allow_html=True)
 
 
 def logs_page():
     st.header("Logs",anchor=False)
-    st.caption("AI の問題生成・採点の実行記録。日時は日本標準時です。解答本文・AI の応答本文・API キーは記録しません。")
+    st.caption(ui("AI の問題生成・採点の実行記録。日時は日本標準時です。解答本文・AI の応答本文・API キーは記録しません。",
+                  "Generation and review requests in JST. Prompts, answers and API keys are excluded."))
     a,b=st.columns(2)
-    operation=a.selectbox("処理",["all","grading","generation"],
-                          format_func=lambda value:{"all":"すべて","grading":"AI による採点","generation":"問題生成"}[value],
+    operation=a.selectbox(ui("処理","Operation"),["all","grading","generation"],
+                          format_func=lambda value:value.title() if writing else {"all":"すべて","grading":"AI による採点","generation":"問題生成"}[value],
                           key="logs-operation")
-    status=b.selectbox("ステータス",["all","error","retry","success","started"],
-                       format_func=lambda value:{"all":"すべて","error":"エラー","retry":"再試行","success":"成功","started":"開始"}[value],
+    status=b.selectbox(ui("ステータス","Status"),["all","error","retry","success","started"],
+                       format_func=lambda value:value.title() if writing else {"all":"すべて","error":"エラー","retry":"再試行","success":"成功","started":"開始"}[value],
                        key="logs-status")
     try:
-        records=read_logs()
+        records=read_logs(exam)
     except OSError:
-        st.error("ログを読み取れません。保存領域の権限を確認してください。")
+        st.error(ui("ログを読み取れません。保存領域の権限を確認してください。","Cannot read logs. Check file permissions."))
         return
     entries=[record for record in records if (operation=="all" or record.get("operation")==operation)
              and (status=="all" or record.get("status")==status)]
     if not entries:
-        st.info("該当するログはありません。")
+        st.info(ui("該当するログはありません。","No matching requests."))
         return
     questions={q["id"]:q for q in store.questions()}
     rows=[]
@@ -430,7 +463,7 @@ def logs_page():
         if question:
             record.update(skill_id=question["skill"],question_number=question["number"])
         skill_id=record.get("skill_id")
-        skill_label=f'{skill_id} · {SKILLS[skill_id]["title"]}' if skill_id in SKILLS else skill_id or "—"
+        skill_label=skill_name(skill_id)
         number=record.get("question_number")
         try:
             created=timestamp(record["created"])
@@ -445,89 +478,112 @@ def logs_page():
                      "詳細":", ".join(f"{field}={record[field]}" for field in
                                       ("response_chars","json_line","json_column","http_status","exit_code","finish_reason") if field in record),
                      "リクエスト ID":record.get("request_id","")})
+    if writing:
+        headings = ("Time (JST)", "Task", "No.", "Operation", "Status", "Provider", "Model", "Prompt ID",
+                    "Attempt", "Duration (ms)", "Error code", "Details", "Request ID")
+        rows = [dict(zip(headings, row.values(), strict=True)) for row in rows]
     st.dataframe(rows,hide_index=True,width="stretch")
-    st.download_button("ログをエクスポート",data="".join(json.dumps(row,ensure_ascii=False)+"\n" for row in entries),
-                       file_name="prepfox-ai.jsonl",mime="application/x-ndjson",icon=":material/download:")
+    st.download_button(ui("ログをエクスポート","Export logs"),data="".join(json.dumps(row,ensure_ascii=False)+"\n" for row in entries),
+                       file_name=ui("prepfox-ai.jsonl","prepfox-eiken-ai.jsonl"),mime="application/x-ndjson",icon=":material/download:")
 
 def settings_page():
-    st.header("設定",anchor=False)
-    st.subheader("問題の難易度",anchor=False)
-    selected_difficulty=st.radio("難易度", list(DIFFICULTIES), index=list(DIFFICULTIES).index(prefs["difficulty"]),
-                                 format_func=difficulty_label, horizontal=True, key="difficulty")
-    st.caption(DIFFICULTIES[selected_difficulty][1])
-    st.caption("保存後に生成する新しい問題に適用します。保存済みの問題や採点基準は変更しません。")
-    values={"difficulty":selected_difficulty}
-    with st.expander("AI 接続・認証",icon=":material/key:"):
-        st.caption("ChatGPT はサーバー上の Codex CLI を利用します。必要に応じて codex login を実行してください。")
-        st.text_input("NanoGPT API キー（セッションのみ）",type="password",key="nano_input",
+    st.header(ui("設定","Settings"),anchor=False)
+    if writing:
+        st.caption("Grade 1 writing · Your model choices here apply only to EIKEN.")
+        values={}
+    else:
+        st.subheader("問題の難易度",anchor=False)
+        selected_difficulty=st.radio("難易度", list(DIFFICULTIES), index=list(DIFFICULTIES).index(prefs["difficulty"]),
+                                     format_func=difficulty_label, horizontal=True, key="difficulty")
+        st.caption(DIFFICULTIES[selected_difficulty][1])
+        st.caption("保存後に生成する新しい問題に適用します。保存済みの問題や採点基準は変更しません。")
+        values={"difficulty":selected_difficulty}
+    with st.expander(ui("AI 接続・認証","AI connection"),icon=":material/key:"):
+        st.caption(ui("ChatGPT はサーバー上の Codex CLI を利用します。必要に応じて codex login を実行してください。","ChatGPT uses Codex CLI. Run codex login on the server to sign in."))
+        st.text_input(ui("NanoGPT API キー（セッションのみ）","NanoGPT API key (this session only)"),type="password",key="nano_input",
                       value=s.nano_key,on_change=lambda: setattr(s,"nano_key",s.nano_input))
-        if key_from(s.nano_key): st.caption("API キーを利用できます。study.json には保存しません。")
-        else: st.caption("環境変数 NANOGPT_API_KEY でも設定できます。")
+        if key_from(s.nano_key): st.caption(ui("API キーを利用できます。study.json には保存しません。","API key available. Keys are excluded from study files."))
+        else: st.caption(ui("環境変数 NANOGPT_API_KEY でも設定できます。","You can also set NANOGPT_API_KEY on the server."))
         for provider,cat_key,col in zip(PROVIDERS,["catalog_chat","catalog_nano"],st.columns(2)):
-            if col.button(f"{provider} モデル一覧を更新",key=f"refresh-{provider}",icon=":material/refresh:",use_container_width=True):
+            if col.button(ui(f"{provider} モデル一覧を更新",f"Refresh {provider} models"),key=f"refresh-{provider}",icon=":material/refresh:",use_container_width=True):
                 try:
-                    with st.spinner("モデル一覧を取得中…"): s[cat_key]=catalog(provider,key_from(s.nano_key))
-                    st.success(f'{len(s[cat_key])} 件のモデルを取得しました。利用可否はモデルごとに異なります。')
-                except ProviderError as exc: st.error(str(exc))
-    for (role,title),col in zip([("writer","問題生成モデル"),("evaluator","採点モデル")],st.columns(2)):
+                    with st.spinner(ui("モデル一覧を取得中…","Looking up models…")): s[cat_key]=catalog(provider,key_from(s.nano_key))
+                    st.success(ui(f'{len(s[cat_key])} 件のモデルを取得しました。利用可否はモデルごとに異なります。',f"Found {len(s[cat_key])} models."))
+                except ProviderError as exc: st.error(eiken.error_message(exc) if writing else str(exc))
+    for (role,title),col in zip([("writer",ui("問題生成モデル","Prompt generation")),("evaluator",ui("採点モデル","Writing review"))],st.columns(2)):
         with col:
             st.subheader(title,anchor=False)
-            provider=st.selectbox("AI プロバイダー",PROVIDERS,index=PROVIDERS.index(prefs[f"{role}_provider"]),key=f"{role}-provider")
+            provider=st.selectbox(ui("AI プロバイダー","AI provider"),PROVIDERS,index=PROVIDERS.index(prefs[f"{role}_provider"]),key=ui(f"{role}-provider",f"eiken-{role}-provider"))
             models=list(s.catalog_chat if provider=="ChatGPT" else s.catalog_nano)
             default=prefs[f"{role}_model"] if provider==prefs[f"{role}_provider"] else models[0]
             if default not in models: models.insert(0,default)
-            model=st.selectbox("モデル",models,index=models.index(default),key=f"{role}-{provider}-model")
+            model=st.selectbox(ui("モデル","Model"),models,index=models.index(default),key=ui(f"{role}-{provider}-model",f"eiken-{role}-{provider}-model"))
             values[f"{role}_provider"]=provider; values[f"{role}_model"]=model
-    if st.button("設定を保存",type="primary",icon=":material/save:"):
-        store.save_settings(values); st.success("設定を保存しました。")
-    with st.expander("学習データ",icon=":material/folder:"):
-        st.caption("問題、ブックマーク、解答履歴、設定はサーバー上の JSON テキストファイルに保存します。データベースは使用しません。")
-        st.caption("保存先：.prepfox/study.json。公開 GitHub リポジトリには学習データや API キーを送信しません。")
-        st.download_button("学習データをエクスポート",data=store.export(),file_name="prepfox-study.json",mime="application/json",icon=":material/download:")
-        st.caption("学習データの GitHub 同期は、専用の非公開保存先を設定するまで無効です。")
+    if st.button(ui("設定を保存","Save settings"),type="primary",icon=":material/save:"):
+        store.save_settings(values); st.success(ui("設定を保存しました。","Settings saved."))
+    with st.expander(ui("学習データ","Practice data"),icon=":material/folder:"):
+        if writing:
+            st.caption("Prompts, bookmarks, reviews and settings are stored separately in eiken-grade1.json.")
+        else:
+            st.caption("問題、ブックマーク、解答履歴、設定はサーバー上の JSON テキストファイルに保存します。データベースは使用しません。")
+            st.caption("保存先：.prepfox/study.json。公開 GitHub リポジトリには学習データや API キーを送信しません。")
+        st.download_button(ui("学習データをエクスポート","Export practice data"),data=store.export(),file_name=ui("prepfox-study.json","prepfox-eiken-grade1.json"),mime="application/json",icon=":material/download:")
+        if not writing:
+            st.caption("学習データの GitHub 同期は、専用の非公開保存先を設定するまで無効です。")
 
 pages={
-    "Study":st.Page(study,title="学習",default=True),
-    "Questions":st.Page(questions_page,title="履歴",url_path="questions"),
-    "LegacyAnswer":st.Page(legacy_answer_redirect,title="回答",url_path="answer",visibility="hidden"),
-    "Bookmarks":st.Page(bookmarks_page,title="ブックマーク",url_path="bookmarks"),
-    "Activity":st.Page(activity_page,title="活動履歴",url_path="activity"),
+    "Study":st.Page(study,title=ui("学習","Practice"),default=True),
+    "Questions":st.Page(questions_page,title=ui("履歴","History"),url_path="questions"),
+    "LegacyAnswer":st.Page(legacy_answer_redirect,title=ui("回答","Answer"),url_path="answer",visibility="hidden"),
+    "Bookmarks":st.Page(bookmarks_page,title=ui("ブックマーク","Bookmarks"),url_path="bookmarks"),
+    "Activity":st.Page(activity_page,title=ui("活動履歴","Activity"),url_path="activity"),
     "Logs":st.Page(logs_page,title="Logs",url_path="logs"),
-    "Settings":st.Page(settings_page,title="設定",url_path="settings"),
+    "Settings":st.Page(settings_page,title=ui("設定","Settings"),url_path="settings"),
 }
 page=st.navigation(list(pages.values()),position="hidden")
 with st.container(key="top_nav"):
     with st.container(horizontal=True,vertical_alignment="center",gap="small"):
         with st.container(key="brand",width="content"):
             link("Study","🦊 PrepFox")
-        st.markdown(f'<div class="prepfox-exam">{escape(EXAM_TITLE)}</div>',unsafe_allow_html=True)
+        with st.container(key="exam_title"):
+            st.markdown(f'<div class="prepfox-exam">{escape(EXAM_TITLE)}</div>',unsafe_allow_html=True)
+        selected_exam = st.segmented_control(
+            "Exam", ["aws", "eiken"], default=exam, required=True,
+            format_func={"aws":"AWS SAP-C03", "eiken":"EIKEN Grade 1"}.get,
+            label_visibility="collapsed", key=f"exam-switch-{exam}", size="small")
+        if selected_exam != exam:
+            st.switch_page(pages["Study"], query_params={"exam":"eiken"} if selected_exam == "eiken" else {})
     with st.container(horizontal=True,gap="small",vertical_alignment="center",key="nav_links"):
-        for name,label,icon in (("Study","学習","menu_book"),("Questions","履歴","history"),
-                                ("Bookmarks",f"ブックマーク ({bookmark_count})","bookmark_border"),
-                                ("Activity","活動履歴","calendar_month"),("Logs","Logs","receipt_long"),("Settings","設定","settings")):
+        for name,label,icon in (("Study",ui("学習","Practice"),"menu_book"),("Questions",ui("履歴","History"),"history"),
+                                ("Bookmarks",ui(f"ブックマーク ({bookmark_count})", f"Bookmarks ({bookmark_count})"),"bookmark_border"),
+                                ("Activity",ui("活動履歴","Activity"),"calendar_month"),("Logs","Logs","receipt_long"),("Settings",ui("設定","Settings"),"settings")):
             active=page==pages[name]
             with st.container(width="content",key=f'nav-{"active" if active else "idle"}-{name}'):
                 link(name,label,icon=f":material/{icon}:")
 # Clear the completed batch message on the next user-initiated page render.
-s.pop("batch_status",None)
+work.pop("batch_status",None)
 # Snapshot before rendering so a save during the render triggers the next refresh.
 if page in (pages["Questions"],pages["Logs"]):
-    batch=s.get("generation_job")
-    s.last_list_save=batch.saved[-1][1] if batch and batch.saved else None
-if "generation_job" in s or grades:
+    batch=work.get("generation_job")
+    work["last_list_save"]=batch.saved[-1][1] if batch and batch.saved else None
+if "generation_job" in work or grades:
     background_status()
-if "generation_notice" in s:
-    notice=s.pop("generation_notice")
+if "generation_notice" in work:
+    notice=work.pop("generation_notice")
     getattr(st,notice[0])(notice[1])
     for i,(skill,ident) in enumerate(notice[2],1):
-        link("Study",f"問題 {i} · {SKILLS[skill]['title']}",skill,ident)
+        link("Study",ui(f"問題 {i} · {SKILLS[skill]['title']}",f"Open {SKILLS[skill]['title'].lower()}"),skill,ident)
 page.run()
-guide=EXAM_URL
-if scope:
+guide=eiken.GUIDE if writing else EXAM_URL
+if scope and not writing:
     if scope in SKILLS: guide=SKILLS[scope]["url"]
     else:
         domain=next(d for d in DOMAINS if d["id"]==scope.split(".")[0])
         guide=domain["url"] if "." not in scope else next(t for t in domain["tasks"] if t["id"]==scope)["url"]
 st.markdown('<hr class="prepfox-footer-rule">',unsafe_allow_html=True)
-st.markdown(f"[:material/open_in_new: AWS 公式試験ガイド]({guide})")
-st.caption("PrepFox v0.9.3 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")
+if writing:
+    st.markdown(f"[:material/open_in_new: EIKEN Grade 1 guide]({guide})")
+    st.caption("PrepFox · AI practice scores range from 0 to 32. They are unofficial and do not predict a CSE score.")
+else:
+    st.markdown(f"[:material/open_in_new: AWS 公式試験ガイド]({guide})")
+    st.caption("PrepFox v0.9.3 · 独立した学習ツールです。AI の採点は AWS 公式試験の得点ではありません。")

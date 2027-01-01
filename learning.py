@@ -35,7 +35,10 @@ def request_json(provider, model, system, payload, key, *, operation, schema, va
                       duration_ms=int((time.monotonic()-start)*1000),code=exc.code,**exc.details)
             if not retry:
                 raise
-            system += "\nThe previous response did not match the required JSON format. Return one complete JSON object with all required keys and correctly typed values. No prose outside JSON."
+            if exc.code in {"invalid_model_length", "invalid_prompt_length", "duplicate_prompt"}:
+                system += f"\nThe previous response failed validation ({exc.code}). Recheck word counts and originality."
+            else:
+                system += "\nThe previous response did not match the required JSON format. Return one complete JSON object with all required keys and correctly typed values. No prose outside JSON."
         except (OSError,ValueError,TypeError,AttributeError):
             log_event(secret=key,**context,attempt=attempt,status="error",
                       duration_ms=int((time.monotonic()-start)*1000),code="response_processing_error")
@@ -76,11 +79,11 @@ def generate(skill, provider, model, key="", previous=(), difficulty=DEFAULT_DIF
         {"skill":skill,"difficulty":difficulty,"difficulty_label":label,"difficulty_criteria":criteria,"question_length_target":[target_min,target_max],"avoid_repeating":list(previous)[-10:]},key,
         operation="generation",schema=GENERATION_SCHEMA,validate=validate,question_id=question_id)
 
-def validate_evaluation(result):
+def validate_evaluation(result, rubric=RUBRIC):
     parts=result.get("scores")
-    if not isinstance(parts,dict) or set(parts)!=set(RUBRIC):
+    if not isinstance(parts,dict) or set(parts)!=set(rubric):
         raise ResponseFormatError("採点結果に4つの評価項目が揃っていません。","invalid_rubric_keys")
-    for criterion, limit in RUBRIC.items():
+    for criterion, limit in rubric.items():
         if type(parts[criterion]) is not int or not 0<=parts[criterion]<=limit:
             raise ResponseFormatError("採点結果に無効な点数があります。","invalid_rubric_score")
     return {"score":sum(parts.values()),"scores":parts,
